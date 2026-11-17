@@ -7,9 +7,13 @@
     "dev:web": "pnpm --filter @sudoku/web dev",
     "dev:api": "pnpm --filter @sudoku/api dev",
     "build": "pnpm -r build",
+    "test": "tsx --tsconfig apps/web/tsconfig.app.json --test packages/shared/test/*.test.ts apps/api/test/*.test.ts apps/web/test/*.test.ts",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @sudoku/api prisma:migrate",
     "db:generate": "pnpm --filter @sudoku/api prisma:generate"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3"
   }
 }
