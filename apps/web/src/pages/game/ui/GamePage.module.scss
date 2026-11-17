@@ -44,3 +44,23 @@
   color: var(--color-success);
   font-size: var(--font-size-sm);
 }
+
+.recovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recovery button {
+  padding: 8px 12px;
+  border: 1px solid var(--color-accent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.recovery button:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}

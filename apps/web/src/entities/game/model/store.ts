@@ -1,12 +1,12 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import {
+  boardsEqual,
   cloneBoard,
   EMPTY,
   findConflicts,
   isGivenCell,
   SIZE,
-  timeLimitSeconds,
   type Board,
   type CellValue,
   type Difficulty,
@@ -15,26 +15,12 @@ import {
   type Position,
 } from "@sudoku/shared";
 import { gameApi } from "@/shared/api/game";
+import { BoardSaveQueue } from "./board-save-queue";
+import { checkResultMessage } from "./check-result-message";
+import { useGameClock } from "./game-clock";
+import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type GameMode, type PlaySettings } from "./play-settings";
 
-export type FeedbackMode = "off" | "always" | "check";
-export type GameMode = "relaxed" | "timed" | "lives";
-const MAX_LIVES = 3;
-type PlaySettings = { mode: GameMode; feedback: FeedbackMode; hints: boolean; startedAt: number; finishedAt: number | null };
-
-function readPlaySettings(id: string, createdAt: string): PlaySettings {
-  const fallback: PlaySettings = { mode: "relaxed", feedback: "off", hints: false, startedAt: Date.parse(createdAt) || Date.now(), finishedAt: null };
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(`sudoku-play-${id}`) ?? "null");
-    if (raw && typeof raw === "object") {
-      const value = raw as Partial<PlaySettings>;
-      if (["relaxed", "timed", "lives"].includes(String(value.mode)) &&
-        ["off", "always", "check"].includes(String(value.feedback)) &&
-        typeof value.hints === "boolean" && Number.isFinite(value.startedAt) &&
-        (value.finishedAt === null || Number.isFinite(value.finishedAt))) return value as PlaySettings;
-    }
-  } catch { /* Storage can be unavailable. */ }
-  return fallback;
-}
+export type { FeedbackMode, GameMode } from "./play-settings";
 
 export const useGameStore = defineStore("game", () => {
   const game = ref<GameDto | null>(null);
@@ -42,20 +28,64 @@ export const useGameStore = defineStore("game", () => {
   const status = ref<"idle" | "loading" | "ready" | "error">("idle");
   const message = ref("");
   const saving = ref(false);
+  const saveError = ref(false);
+  const checking = ref(false);
+  const resetting = ref(false);
   const feedbackMode = ref<FeedbackMode>("off");
   const showHints = ref(false);
   const feedback = ref<CheckGameResult | null>(null);
   const lives = ref(MAX_LIVES);
   const gameMode = ref<GameMode>("relaxed");
-  const startedAt = ref(Date.now());
-  const finishedAt = ref<number | null>(null);
-  const now = ref(Date.now());
-  const elapsedSeconds = computed(() => Math.max(0, Math.floor(((finishedAt.value ?? now.value) - startedAt.value) / 1000)));
-  const remainingSeconds = computed(() => game.value ? Math.max(0, timeLimitSeconds(game.value.difficulty) - elapsedSeconds.value) : 0);
-  const timeExpired = computed(() => gameMode.value === "timed" && remainingSeconds.value === 0 && !game.value?.isComplete);
+  const clock = useGameClock(game, gameMode);
+  const { startedAt, finishedAt, elapsedSeconds, remainingSeconds, timeExpired } = clock;
   let boardVersion = 0;
   let lifeEpoch = 0;
-  let pendingBoard: Board | null = null;
+  let saver: BoardSaveQueue | null = null;
+  let gameEpoch = 0;
+  let activeSaveCalls = 0;
+  let pendingResetVersion: number | null = null;
+  const canEdit = computed(() => status.value === "ready" && !!game.value && !game.value.isComplete && !timeExpired.value &&
+    !(gameMode.value === "lives" && lives.value === 0) && !saveError.value && !checking.value && !resetting.value);
+
+  function attachSaver(id: string): void {
+    const epoch = ++gameEpoch;
+    saver = new BoardSaveQueue(
+      (board) => gameApi.save(id, board),
+      (saved, board) => {
+        if (epoch !== gameEpoch || game.value?.id !== id) return;
+        const current = game.value;
+        game.value = boardsEqual(current.board, board) ? saved : { ...saved, board: current.board, isComplete: current.isComplete };
+      },
+    );
+    saveError.value = false;
+    saving.value = false;
+    activeSaveCalls = 0;
+    pendingResetVersion = null;
+  }
+
+  function reportSaveError(): void {
+    saveError.value = true;
+    message.value = "Не удалось сохранить ход. Повторите сохранение или загрузите сохранённую сетку.";
+  }
+
+  async function saveBoard(board: Board): Promise<boolean> {
+    const queue = saver;
+    if (!queue) return false;
+    activeSaveCalls += 1;
+    saving.value = true;
+    try {
+      await queue.enqueue(board);
+      return true;
+    } catch {
+      if (saver === queue) reportSaveError();
+      return false;
+    } finally {
+      if (saver === queue) {
+        activeSaveCalls -= 1;
+        saving.value = activeSaveCalls > 0;
+      }
+    }
+  }
 
   const conflicts = computed(() =>
     game.value && gameMode.value === "lives" ? findConflicts(game.value.board) : [],
@@ -75,20 +105,33 @@ export const useGameStore = defineStore("game", () => {
   async function start(difficulty: Difficulty, mode: GameMode = "relaxed", selectedFeedback: FeedbackMode = "off", hints = false): Promise<string> {
     status.value = "loading";
     message.value = "";
-    const created = await gameApi.create(difficulty);
+    game.value = null;
+    selected.value = null;
+    saveError.value = false;
+    checking.value = false;
+    resetting.value = false;
+    saver = null;
+    const requestEpoch = ++gameEpoch;
+    let created: GameDto;
+    try {
+      created = await gameApi.create(difficulty);
+    } catch (error) {
+      if (requestEpoch === gameEpoch) status.value = "error";
+      throw error;
+    }
+    if (requestEpoch !== gameEpoch) return created.id;
     game.value = created;
+    attachSaver(created.id);
     gameMode.value = mode;
     feedbackMode.value = mode === "lives" ? "always" : selectedFeedback;
     showHints.value = hints;
-    startedAt.value = Date.now();
-    finishedAt.value = null;
-    now.value = startedAt.value;
-    savePlaySettings();
+    clock.begin();
+    persistPlaySettings();
     boardVersion += 1;
     lifeEpoch += 1;
     feedback.value = null;
     lives.value = MAX_LIVES;
-    saveLives(created.id);
+    saveLives(created.id, lives.value);
     selected.value = null;
     status.value = "ready";
     if (mode === "lives") void inspect(cloneBoard(created.board), boardVersion);
@@ -98,14 +141,32 @@ export const useGameStore = defineStore("game", () => {
   async function load(id: string): Promise<void> {
     status.value = "loading";
     message.value = "";
-    game.value = await gameApi.get(id);
+    game.value = null;
+    selected.value = null;
+    saveError.value = false;
+    checking.value = false;
+    resetting.value = false;
+    saving.value = false;
+    activeSaveCalls = 0;
+    const requestEpoch = ++gameEpoch;
+    saver = null;
+    let loaded: GameDto;
+    try {
+      loaded = await gameApi.get(id);
+    } catch (error) {
+      if (requestEpoch !== gameEpoch) return;
+      status.value = "error";
+      message.value = "Не удалось загрузить игру. Попробуйте ещё раз.";
+      throw error;
+    }
+    if (requestEpoch !== gameEpoch) return;
+    game.value = loaded;
+    attachSaver(id);
     const play = readPlaySettings(id, game.value.createdAt);
     gameMode.value = play.mode;
     feedbackMode.value = play.mode === "lives" ? "always" : play.feedback;
     showHints.value = play.hints;
-    startedAt.value = play.startedAt;
-    finishedAt.value = play.finishedAt ?? (game.value.isComplete ? Date.parse(game.value.updatedAt) || Date.now() : null);
-    now.value = Date.now();
+    clock.restore(play.startedAt, play.finishedAt ?? (game.value.isComplete ? Date.parse(game.value.updatedAt) || Date.now() : null));
     boardVersion += 1;
     lifeEpoch += 1;
     feedback.value = null;
@@ -121,7 +182,7 @@ export const useGameStore = defineStore("game", () => {
 
   async function setValue(value: CellValue): Promise<void> {
     tickTime();
-    if (!game.value || !selected.value || game.value.isComplete || timeExpired.value || (gameMode.value === "lives" && lives.value === 0)) {
+    if (!canEdit.value || !game.value || !selected.value) {
       return;
     }
     if (isGivenCell(game.value.puzzle, selected.value.row, selected.value.col)) {
@@ -136,35 +197,33 @@ export const useGameStore = defineStore("game", () => {
     const version = ++boardVersion;
     feedback.value = null;
     message.value = "";
-    const saved = persist(next);
-    if (gameMode.value === "lives") {
-      void inspect(next, version, position, value);
+    const saved = await saveBoard(next);
+    if (saved && gameMode.value === "lives" && version === boardVersion) {
+      await inspect(next, version, position, value);
     }
-    await saved;
   }
 
   async function reset(): Promise<void> {
-    if (!game.value) {
+    if (!game.value || resetting.value || checking.value || saveError.value) {
       return;
     }
+    resetting.value = true;
+    const epoch = gameEpoch;
     const next = cloneBoard(game.value.puzzle);
     game.value = { ...game.value, board: next, isComplete: false };
-    boardVersion += 1;
+    pendingResetVersion = ++boardVersion;
     lifeEpoch += 1;
     feedback.value = null;
-    lives.value = MAX_LIVES;
-    startedAt.value = Date.now();
-    finishedAt.value = null;
-    now.value = startedAt.value;
-    savePlaySettings();
-    saveLives(game.value.id);
     message.value = "";
-    await persist(next);
+    const saved = await saveBoard(next);
+    if (epoch !== gameEpoch) return;
+    if (saved) finishPendingReset();
+    resetting.value = false;
   }
 
   async function check(): Promise<void> {
     tickTime();
-    if (!game.value) {
+    if (!game.value || checking.value || resetting.value || saveError.value) {
       return;
     }
     if (timeExpired.value) {
@@ -172,15 +231,32 @@ export const useGameStore = defineStore("game", () => {
       return;
     }
 
-    const version = boardVersion;
+    checking.value = true;
+    const epoch = gameEpoch;
     const id = game.value.id;
+    try {
+      await saver?.flush();
+    } catch {
+      if (epoch === gameEpoch) {
+        reportSaveError();
+        checking.value = false;
+      }
+      return;
+    }
+    if (epoch !== gameEpoch || game.value?.id !== id) return;
+    const version = boardVersion;
     let result: CheckGameResult;
     try {
       result = await gameApi.check(id, cloneBoard(game.value.board));
     } catch {
-      message.value = "Не удалось проверить игру. Попробуйте ещё раз.";
+      if (epoch === gameEpoch) {
+        message.value = "Не удалось проверить игру. Попробуйте ещё раз.";
+        checking.value = false;
+      }
       return;
     }
+    if (epoch !== gameEpoch) return;
+    checking.value = false;
     if (!game.value || game.value.id !== id || version !== boardVersion) return;
     tickTime();
     if (timeExpired.value) return;
@@ -188,28 +264,12 @@ export const useGameStore = defineStore("game", () => {
 
     if (result.isCorrect) {
       game.value = { ...game.value, isComplete: true };
-      finishedAt.value = Date.now();
-      savePlaySettings();
-      message.value = "Готово. Сетка собрана верно.";
+      clock.finish();
+      persistPlaySettings();
+      message.value = checkResultMessage(result);
       return;
     }
-
-    if (result.hasConflicts) {
-      message.value = "Есть повторы в строке, столбце или квадрате.";
-      return;
-    }
-
-    if (result.incorrectCells.length > 0) {
-      message.value = "Есть неверные цифры.";
-      return;
-    }
-
-    if (!result.isComplete) {
-      message.value = "Введённые цифры верны, но ещё есть пустые клетки.";
-      return;
-    }
-
-    message.value = "Сетка заполнена, но решение неверное.";
+    message.value = checkResultMessage(result);
   }
 
   async function inspect(board: Board, version: number, position?: Position, value?: CellValue): Promise<void> {
@@ -221,45 +281,45 @@ export const useGameStore = defineStore("game", () => {
       if (!game.value || game.value.id !== id || gameMode.value !== "lives" || epoch !== lifeEpoch) return;
       if (position && value !== EMPTY && result.incorrectCells.some((cell) => cell.row === position.row && cell.col === position.col)) {
         lives.value = Math.max(0, lives.value - 1);
-        saveLives(id);
+        saveLives(id, lives.value);
         if (lives.value === 0) message.value = "Жизни закончились. Сбросьте игру, чтобы начать заново.";
       }
       if (version === boardVersion) {
         feedback.value = result;
         if (result.isCorrect) {
           game.value = { ...game.value, isComplete: true };
-          finishedAt.value = Date.now();
-          savePlaySettings();
+          clock.finish();
+          persistPlaySettings();
         }
       }
     } catch {
-      if (version === boardVersion) message.value = "Не удалось проверить ход. Попробуйте ещё раз.";
+      if (epoch === lifeEpoch && version === boardVersion) message.value = "Не удалось проверить ход. Попробуйте ещё раз.";
     }
   }
 
-  function savePlaySettings(): void {
+  function persistPlaySettings(): void {
     if (!game.value) return;
     const play: PlaySettings = { mode: gameMode.value, feedback: feedbackMode.value, hints: showHints.value, startedAt: startedAt.value, finishedAt: finishedAt.value };
-    try { localStorage.setItem(`sudoku-play-${game.value.id}`, JSON.stringify(play)); } catch { /* Storage can be unavailable. */ }
+    savePlaySettings(game.value.id, play);
   }
 
   function tickTime(): void {
-    now.value = Date.now();
+    clock.tick();
     if (timeExpired.value) message.value = "Время вышло. Сбросьте игру, чтобы попробовать снова.";
   }
 
-  function saveLives(id: string): void {
-    try { localStorage.setItem(`sudoku-lives-${id}`, String(lives.value)); } catch { /* Storage can be unavailable. */ }
+  function resetSession(): void {
+    if (!game.value) return;
+    lives.value = MAX_LIVES;
+    clock.begin();
+    persistPlaySettings();
+    saveLives(game.value.id, lives.value);
   }
 
-  function readLives(id: string): number {
-    try {
-      const saved = localStorage.getItem(`sudoku-lives-${id}`);
-      if (saved === null) return MAX_LIVES;
-      const value = Number(saved);
-      if (Number.isInteger(value) && value >= 0 && value <= MAX_LIVES) return value;
-    } catch { /* Storage can be unavailable. */ }
-    return MAX_LIVES;
+  function finishPendingReset(): void {
+    if (pendingResetVersion !== boardVersion) return;
+    pendingResetVersion = null;
+    resetSession();
   }
 
   function moveSelection(deltaRow: number, deltaCol: number): void {
@@ -270,26 +330,28 @@ export const useGameStore = defineStore("game", () => {
     };
   }
 
-  async function persist(board: Board): Promise<void> {
-    pendingBoard = board;
-    if (saving.value) {
-      return;
-    }
-
+  async function retrySave(): Promise<void> {
+    const queue = saver;
+    if (!queue || !saveError.value) return;
     saving.value = true;
     try {
-      while (pendingBoard && game.value) {
-        const toSave = pendingBoard;
-        pendingBoard = null;
-        const id = game.value.id;
-        const saved = await gameApi.save(id, toSave);
-        if (game.value?.id === id) {
-          game.value = { ...saved, board: pendingBoard ?? toSave };
-        }
-      }
+      await queue.retry();
+      if (queue !== saver) return;
+      finishPendingReset();
+      saveError.value = false;
+      message.value = "Ход сохранён.";
+    } catch {
+      if (queue === saver) reportSaveError();
     } finally {
-      saving.value = false;
+      if (queue === saver) saving.value = false;
     }
+  }
+
+  async function reloadSaved(): Promise<void> {
+    const id = game.value?.id;
+    if (!id) return;
+    try { await saver?.flush(); } catch { /* The user chose to discard the unsaved board. */ }
+    await load(id);
   }
 
   return {
@@ -298,6 +360,11 @@ export const useGameStore = defineStore("game", () => {
     selectedValue,
     status,
     message,
+    saving,
+    saveError,
+    checking,
+    resetting,
+    canEdit,
     conflicts,
     markedCells,
     feedbackMode,
@@ -314,6 +381,8 @@ export const useGameStore = defineStore("game", () => {
     setValue,
     reset,
     check,
+    retrySave,
+    reloadSaved,
     moveSelection,
   };
 });

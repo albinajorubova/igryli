@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
+import { onMounted, onUnmounted, watch } from "vue";
+import { onBeforeRouteLeave, RouterLink, useRoute } from "vue-router";
 import { EMPTY, type Digit } from "@sudoku/shared";
 import { useGameStore } from "@/entities/game";
 import GameToolbar from "@/widgets/game-toolbar/ui/GameToolbar.vue";
@@ -9,9 +9,25 @@ import SudokuGrid from "@/widgets/sudoku-grid/ui/SudokuGrid.vue";
 import styles from "./GamePage.module.scss";
 
 const route = useRoute();
-const router = useRouter();
 const store = useGameStore();
 let timer: ReturnType<typeof setInterval> | undefined;
+
+async function loadGame(): Promise<void> {
+  try { await store.load(String(route.params.id)); } catch { /* The store displays the loading error. */ }
+}
+
+async function reloadSaved(): Promise<void> {
+  if (!window.confirm("Загрузить сохранённую сетку? Несохранённые ходы будут потеряны.")) return;
+  try { await store.reloadSaved(); } catch { /* The store displays the loading error. */ }
+}
+
+function warnBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!store.saveError) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+onBeforeRouteLeave(() => !store.saveError || window.confirm("Ход не сохранён. Выйти из игры и потерять его?"));
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.target instanceof HTMLInputElement) return;
@@ -41,16 +57,15 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("beforeunload", warnBeforeUnload);
   timer = setInterval(() => store.tickTime(), 1000);
-  try {
-    await store.load(String(route.params.id));
-  } catch {
-    await router.replace({ name: "home" });
-  }
 });
+
+watch(() => route.params.id, () => { void loadGame(); }, { immediate: true });
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("beforeunload", warnBeforeUnload);
   clearInterval(timer);
 });
 </script>
@@ -62,13 +77,22 @@ onUnmounted(() => {
       <h1 :class="styles.title">Игра</h1>
     </div>
 
-    <p v-if="store.game?.isComplete" :class="styles.done">Сетка решена.</p>
-    <p v-else :class="[styles.message, store.message.includes('неверн') || store.message.includes('повтор') ? styles.error : '']">
+    <p v-if="store.status === 'loading'" :class="styles.message">Загрузка игры…</p>
+    <p v-else-if="store.game?.isComplete" :class="styles.done">Сетка решена.</p>
+    <p v-else :class="[styles.message, store.saveError || store.status === 'error' || store.message.includes('неверн') || store.message.includes('повтор') ? styles.error : '']" role="status">
       {{ store.message }}
     </p>
 
-    <GameToolbar />
-    <SudokuGrid />
-    <Keypad />
+    <div v-if="store.saveError" :class="styles.recovery">
+      <button type="button" :disabled="store.saving" @click="store.retrySave">Повторить сохранение</button>
+      <button type="button" :disabled="store.saving" @click="reloadSaved">Загрузить сохранённую сетку</button>
+    </div>
+    <button v-if="store.status === 'error'" type="button" @click="loadGame">Повторить загрузку</button>
+
+    <template v-if="store.game && store.status === 'ready'">
+      <GameToolbar />
+      <SudokuGrid />
+      <Keypad />
+    </template>
   </section>
 </template>
