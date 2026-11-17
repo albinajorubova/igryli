@@ -20,6 +20,9 @@
   background: var(--color-related);
 }
 
+.key:disabled { opacity: .45; cursor: not-allowed; }
+.key:disabled:hover { background: var(--color-surface); }
+
 .clear {
   grid-column: span 1;
   font-family: var(--font-sans);

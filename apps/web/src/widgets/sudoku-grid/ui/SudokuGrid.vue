@@ -20,6 +20,10 @@ function isSame(pos: Position): boolean {
   }
   return store.game.board[pos.row][pos.col] === store.selectedValue;
 }
+
+function marked(pos: Position, kind: "correctCells" | "incorrectCells"): boolean {
+  return Boolean(store.markedCells?.[kind].some((cell) => cell.row === pos.row && cell.col === pos.col));
+}
 </script>
 
 <template>
@@ -38,6 +42,8 @@ function isSame(pos: Position): boolean {
           :related="isRelated({ row: rowIndex, col: colIndex })"
           :same="isSame({ row: rowIndex, col: colIndex })"
           :conflict="Boolean(store.conflicts[rowIndex]?.[colIndex])"
+          :correct="marked({ row: rowIndex, col: colIndex }, 'correctCells')"
+          :incorrect="marked({ row: rowIndex, col: colIndex }, 'incorrectCells')"
           :thick-right="colIndex === 2 || colIndex === 5"
           :thick-bottom="rowIndex === 2 || rowIndex === 5"
           @click="store.select({ row: rowIndex, col: colIndex })"

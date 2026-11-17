@@ -10,6 +10,8 @@ const props = defineProps<{
   related: boolean;
   same: boolean;
   conflict: boolean;
+  correct: boolean;
+  incorrect: boolean;
   thickRight: boolean;
   thickBottom: boolean;
 }>();
@@ -21,6 +23,8 @@ const classList = computed(() => [
   !props.selected && props.related ? styles.related : "",
   !props.selected && !props.conflict && props.same ? styles.same : "",
   props.conflict ? styles.conflict : "",
+  props.correct ? styles.correct : "",
+  props.incorrect ? styles.incorrect : "",
   props.thickRight ? styles.thickRight : "",
   props.thickBottom ? styles.thickBottom : "",
 ]);

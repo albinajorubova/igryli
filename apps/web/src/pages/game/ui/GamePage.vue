@@ -11,8 +11,10 @@ import styles from "./GamePage.module.scss";
 const route = useRoute();
 const router = useRouter();
 const store = useGameStore();
+let timer: ReturnType<typeof setInterval> | undefined;
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLInputElement) return;
   if (event.key >= "1" && event.key <= "9") {
     void store.setValue(Number(event.key) as Digit);
     return;
@@ -39,6 +41,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
+  timer = setInterval(() => store.tickTime(), 1000);
   try {
     await store.load(String(route.params.id));
   } catch {
@@ -48,6 +51,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeydown);
+  clearInterval(timer);
 });
 </script>
 

@@ -10,6 +10,7 @@ export async function buildApp() {
 
   await app.register(cors, {
     origin: config.CORS_ORIGIN,
+    methods: ["GET", "HEAD", "POST", "PATCH"],
   });
 
   app.get("/health", async () => ({ ok: true }));

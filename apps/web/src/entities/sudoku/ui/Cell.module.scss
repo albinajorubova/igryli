@@ -43,6 +43,16 @@
   background: var(--color-danger-soft);
 }
 
+.correct {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.incorrect {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
 .thickRight {
   box-shadow: inset -2px 0 0 var(--color-line-strong);
 }

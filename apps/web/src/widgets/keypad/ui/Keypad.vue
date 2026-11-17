@@ -13,11 +13,12 @@ const store = useGameStore();
       :key="digit"
       type="button"
       :class="styles.key"
+      :disabled="store.timeExpired || store.game?.isComplete || (store.gameMode === 'lives' && store.lives === 0)"
       @click="store.setValue(digit)"
     >
       {{ digit }}
     </button>
-    <button type="button" :class="[styles.key, styles.clear]" @click="store.setValue(EMPTY)">
+    <button type="button" :class="[styles.key, styles.clear]" :disabled="store.timeExpired || store.game?.isComplete || (store.gameMode === 'lives' && store.lives === 0)" @click="store.setValue(EMPTY)">
       Стереть
     </button>
   </div>

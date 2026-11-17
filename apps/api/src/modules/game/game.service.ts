@@ -6,6 +6,7 @@ import {
   type Board,
   type CheckGameResult,
   type Difficulty,
+  type Position,
 } from "@sudoku/shared";
 import { badRequest, notFound } from "../../lib/http-error";
 import { toGameDto } from "./game.mapper";
@@ -50,6 +51,16 @@ export const gameService = {
     const conflicts = hasConflicts(board);
     const complete = isFilled(board);
     const correct = complete && boardsEqual(board, game.solution as Board);
+    const correctCells: Position[] = [];
+    const incorrectCells: Position[] = [];
+    const solution = game.solution as Board;
+    const puzzle = game.puzzle as Board;
+    for (let row = 0; row < board.length; row += 1) {
+      for (let col = 0; col < board[row].length; col += 1) {
+        if (puzzle[row][col] !== 0 || board[row][col] === 0) continue;
+        (board[row][col] === solution[row][col] ? correctCells : incorrectCells).push({ row, col });
+      }
+    }
 
     if (correct && !game.isComplete) {
       await gameRepository.saveBoard(id, board, true);
@@ -59,6 +70,8 @@ export const gameService = {
       isComplete: complete,
       isCorrect: correct,
       hasConflicts: conflicts,
+      correctCells,
+      incorrectCells,
     };
   },
 };

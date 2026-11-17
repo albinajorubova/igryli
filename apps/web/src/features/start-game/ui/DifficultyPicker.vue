@@ -11,9 +11,9 @@ const emit = defineEmits<{
 }>();
 
 const labels: Record<Difficulty, { title: string; hint: string }> = {
-  easy: { title: "Легко", hint: "Больше подсказок, спокойный старт" },
-  medium: { title: "Средне", hint: "Обычная сетка на 15–20 минут" },
-  hard: { title: "Сложно", hint: "Меньше цифр, больше поиска" },
+  easy: { title: "Легко", hint: "40 открытых цифр" },
+  medium: { title: "Средне", hint: "32 открытые цифры" },
+  hard: { title: "Сложно", hint: "26 открытых цифр" },
 };
 </script>
 
