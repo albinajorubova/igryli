@@ -1,0 +1,42 @@
+.page {
+  display: grid;
+  gap: 28px;
+  max-width: 420px;
+}
+
+.lead {
+  display: grid;
+  gap: 10px;
+}
+
+.kicker {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-display);
+  font-weight: 600;
+  line-height: 1.05;
+}
+
+.text {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+}
+
+.actions {
+  display: grid;
+  gap: 12px;
+}
+
+.error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

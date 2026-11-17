@@ -1,0 +1,27 @@
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(44px, 1fr));
+  gap: 8px;
+  width: min(100%, 520px);
+}
+
+.key {
+  min-height: 48px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-lg);
+  cursor: pointer;
+}
+
+.key:hover {
+  background: var(--color-related);
+}
+
+.clear {
+  grid-column: span 1;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+}

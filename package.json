@@ -1,0 +1,15 @@
+{
+  "name": "sudoku",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:web": "pnpm --filter @sudoku/web dev",
+    "dev:api": "pnpm --filter @sudoku/api dev",
+    "build": "pnpm -r build",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @sudoku/api prisma:migrate",
+    "db:generate": "pnpm --filter @sudoku/api prisma:generate"
+  }
+}

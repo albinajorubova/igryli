@@ -1,0 +1,14 @@
+node_modules
+dist
+.env
+*.log
+.DS_Store
+.vite
+coverage
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+
+
+agents.md
+rules
+plan

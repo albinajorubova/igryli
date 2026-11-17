@@ -1,0 +1,56 @@
+.cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-user);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-cell);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.given {
+  color: var(--color-given);
+  font-weight: 600;
+}
+
+.related {
+  background: var(--color-related);
+}
+
+.same {
+  background: var(--color-same);
+}
+
+.selected {
+  background: var(--color-selected);
+}
+
+.conflict {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.thickRight {
+  box-shadow: inset -2px 0 0 var(--color-line-strong);
+}
+
+.thickBottom {
+  box-shadow: inset 0 -2px 0 var(--color-line-strong);
+}
+
+.thickRight.thickBottom {
+  box-shadow: inset -2px 0 0 var(--color-line-strong), inset 0 -2px 0 var(--color-line-strong);
+}
