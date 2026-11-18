@@ -16,7 +16,8 @@ import {
 } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import { BoardSaveQueue } from "./board-save-queue";
-import { checkResultMessage } from "./check-result-message";
+import { cellView } from "./cell-view";
+import { checkResultMessage, checkResultTone, type MessageTone } from "./check-result-message";
 import { useGameClock } from "./game-clock";
 import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type GameMode, type PlaySettings } from "./play-settings";
 
@@ -27,6 +28,7 @@ export const useGameStore = defineStore("game", () => {
   const selected = ref<Position | null>(null);
   const status = ref<"idle" | "loading" | "ready" | "error">("idle");
   const message = ref("");
+  const messageTone = ref<MessageTone>("info");
   const saving = ref(false);
   const saveError = ref(false);
   const checking = ref(false);
@@ -47,6 +49,11 @@ export const useGameStore = defineStore("game", () => {
   const canEdit = computed(() => status.value === "ready" && !!game.value && !game.value.isComplete && !timeExpired.value &&
     !(gameMode.value === "lives" && lives.value === 0) && !saveError.value && !checking.value && !resetting.value);
 
+  function setMessage(text: string, tone: MessageTone = "info"): void {
+    message.value = text;
+    messageTone.value = tone;
+  }
+
   function attachSaver(id: string): void {
     const epoch = ++gameEpoch;
     saver = new BoardSaveQueue(
@@ -65,7 +72,7 @@ export const useGameStore = defineStore("game", () => {
 
   function reportSaveError(): void {
     saveError.value = true;
-    message.value = "Не удалось сохранить ход. Повторите сохранение или загрузите сохранённую сетку.";
+    setMessage("Не удалось сохранить ход. Повторите сохранение или загрузите сохранённую сетку.", "error");
   }
 
   async function saveBoard(board: Board): Promise<boolean> {
@@ -95,16 +102,18 @@ export const useGameStore = defineStore("game", () => {
       ? feedback.value
       : null,
   );
-  const selectedValue = computed(() => {
-    if (!game.value || !selected.value) {
-      return EMPTY;
-    }
-    return game.value.board[selected.value.row][selected.value.col];
+  const cells = computed(() => {
+    const current = game.value;
+    if (!current) return [];
+    const state = { selected: selected.value, conflicts: conflicts.value, markedCells: markedCells.value };
+    return current.board.map((row, rowIndex) => row.map((_, colIndex) =>
+      cellView(current, { row: rowIndex, col: colIndex }, state),
+    ));
   });
 
   async function start(difficulty: Difficulty, mode: GameMode = "relaxed", selectedFeedback: FeedbackMode = "off", hints = false): Promise<string> {
     status.value = "loading";
-    message.value = "";
+    setMessage("");
     game.value = null;
     selected.value = null;
     saveError.value = false;
@@ -140,7 +149,7 @@ export const useGameStore = defineStore("game", () => {
 
   async function load(id: string): Promise<void> {
     status.value = "loading";
-    message.value = "";
+    setMessage("");
     game.value = null;
     selected.value = null;
     saveError.value = false;
@@ -156,7 +165,7 @@ export const useGameStore = defineStore("game", () => {
     } catch (error) {
       if (requestEpoch !== gameEpoch) return;
       status.value = "error";
-      message.value = "Не удалось загрузить игру. Попробуйте ещё раз.";
+      setMessage("Не удалось загрузить игру. Попробуйте ещё раз.", "error");
       throw error;
     }
     if (requestEpoch !== gameEpoch) return;
@@ -196,7 +205,7 @@ export const useGameStore = defineStore("game", () => {
     game.value = { ...game.value, board: next };
     const version = ++boardVersion;
     feedback.value = null;
-    message.value = "";
+    setMessage("");
     const saved = await saveBoard(next);
     if (saved && gameMode.value === "lives" && version === boardVersion) {
       await inspect(next, version, position, value);
@@ -214,7 +223,7 @@ export const useGameStore = defineStore("game", () => {
     pendingResetVersion = ++boardVersion;
     lifeEpoch += 1;
     feedback.value = null;
-    message.value = "";
+    setMessage("");
     const saved = await saveBoard(next);
     if (epoch !== gameEpoch) return;
     if (saved) finishPendingReset();
@@ -227,7 +236,7 @@ export const useGameStore = defineStore("game", () => {
       return;
     }
     if (timeExpired.value) {
-      message.value = "Время вышло. Сбросьте игру, чтобы попробовать снова.";
+      setMessage("Время вышло. Сбросьте игру, чтобы попробовать снова.", "error");
       return;
     }
 
@@ -250,7 +259,7 @@ export const useGameStore = defineStore("game", () => {
       result = await gameApi.check(id, cloneBoard(game.value.board));
     } catch {
       if (epoch === gameEpoch) {
-        message.value = "Не удалось проверить игру. Попробуйте ещё раз.";
+        setMessage("Не удалось проверить игру. Попробуйте ещё раз.", "error");
         checking.value = false;
       }
       return;
@@ -266,10 +275,10 @@ export const useGameStore = defineStore("game", () => {
       game.value = { ...game.value, isComplete: true };
       clock.finish();
       persistPlaySettings();
-      message.value = checkResultMessage(result);
+      setMessage(checkResultMessage(result), checkResultTone(result));
       return;
     }
-    message.value = checkResultMessage(result);
+    setMessage(checkResultMessage(result), checkResultTone(result));
   }
 
   async function inspect(board: Board, version: number, position?: Position, value?: CellValue): Promise<void> {
@@ -282,7 +291,7 @@ export const useGameStore = defineStore("game", () => {
       if (position && value !== EMPTY && result.incorrectCells.some((cell) => cell.row === position.row && cell.col === position.col)) {
         lives.value = Math.max(0, lives.value - 1);
         saveLives(id, lives.value);
-        if (lives.value === 0) message.value = "Жизни закончились. Сбросьте игру, чтобы начать заново.";
+        if (lives.value === 0) setMessage("Жизни закончились. Сбросьте игру, чтобы начать заново.", "error");
       }
       if (version === boardVersion) {
         feedback.value = result;
@@ -293,7 +302,7 @@ export const useGameStore = defineStore("game", () => {
         }
       }
     } catch {
-      if (epoch === lifeEpoch && version === boardVersion) message.value = "Не удалось проверить ход. Попробуйте ещё раз.";
+      if (epoch === lifeEpoch && version === boardVersion) setMessage("Не удалось проверить ход. Попробуйте ещё раз.", "error");
     }
   }
 
@@ -305,7 +314,7 @@ export const useGameStore = defineStore("game", () => {
 
   function tickTime(): void {
     clock.tick();
-    if (timeExpired.value) message.value = "Время вышло. Сбросьте игру, чтобы попробовать снова.";
+    if (timeExpired.value) setMessage("Время вышло. Сбросьте игру, чтобы попробовать снова.", "error");
   }
 
   function resetSession(): void {
@@ -339,7 +348,7 @@ export const useGameStore = defineStore("game", () => {
       if (queue !== saver) return;
       finishPendingReset();
       saveError.value = false;
-      message.value = "Ход сохранён.";
+      setMessage("Ход сохранён.", "success");
     } catch {
       if (queue === saver) reportSaveError();
     } finally {
@@ -357,16 +366,15 @@ export const useGameStore = defineStore("game", () => {
   return {
     game,
     selected,
-    selectedValue,
+    cells,
     status,
     message,
+    messageTone,
     saving,
     saveError,
     checking,
     resetting,
     canEdit,
-    conflicts,
-    markedCells,
     feedbackMode,
     showHints,
     lives,

@@ -1,67 +1,13 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
-import { timeLimitSeconds, type Difficulty } from "@sudoku/shared";
-import { useGameStore, type FeedbackMode, type GameMode } from "@/entities/game";
+import { timeLimitSeconds } from "@sudoku/shared";
+import { difficultyLabel, gameModeLabel } from "@/entities/game";
+import { useGameSettings } from "../model/use-game-settings";
 import DifficultyPicker from "./DifficultyPicker.vue";
 import Button from "@/shared/ui/button/Button.vue";
 import styles from "./GameSettings.module.scss";
 
-const router = useRouter();
-const store = useGameStore();
-const open = ref(false);
-const step = ref(0);
-const difficulty = ref<Difficulty>("easy");
-const mode = ref<GameMode>("relaxed");
-const feedback = ref<FeedbackMode>("off");
-const hints = ref(false);
-const error = ref("");
-const dialog = ref<HTMLElement | null>(null);
-const trigger = ref<HTMLElement | null>(null);
-
-const modes: { value: GameMode; title: string; detail: string }[] = [
-  { value: "relaxed", title: "По вайбу", detail: "Играйте без ограничений. Время просто показывает длительность партии." },
-  { value: "timed", title: "На время", detail: "Решите сетку до конца таймера. Лимит зависит от сложности." },
-  { value: "lives", title: "На жизни", detail: "Три ошибки — и игра останавливается. Неверные клетки видны сразу." },
-];
-
-function close(): void {
-  if (store.status === "loading") return;
-  open.value = false;
-  void nextTick(() => trigger.value?.focus());
-}
-
-function onDialogKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape") close();
-  if (event.key !== "Tab" || !dialog.value) return;
-  const focusables = Array.from(dialog.value.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)"));
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-}
-
-async function startGame(): Promise<void> {
-  error.value = "";
-  try {
-    const id = await store.start(difficulty.value, mode.value, mode.value === "lives" ? "always" : feedback.value, hints.value);
-    open.value = false;
-    await router.push({ name: "game", params: { id } });
-  } catch {
-    error.value = "Не удалось создать игру. Проверьте, что API запущен.";
-  }
-}
-
-watch(open, async (value) => {
-  document.body.style.overflow = value ? "hidden" : "";
-  if (value) {
-    step.value = 0;
-    error.value = "";
-    await nextTick();
-    dialog.value?.focus();
-  }
-});
-onUnmounted(() => { document.body.style.overflow = ""; });
+const { store, open, step, difficulty, mode, feedback, hints, error, dialog, trigger,
+  modes, close, onDialogKeydown, startGame } = useGameSettings();
 </script>
 
 <template>
@@ -98,7 +44,7 @@ onUnmounted(() => { document.body.style.overflow = ""; });
               <label :class="styles.choice"><input v-model="feedback" type="radio" value="check" name="feedback" /> Подсвечивать после «Проверить»</label>
               <label v-if="feedback === 'check'" :class="styles.choice"><input v-model="hints" type="checkbox" /> Показать верные и неверные клетки</label>
             </template>
-            <div :class="styles.summary"><span>Сложность</span><strong>{{ { easy: "Легко", medium: "Средне", hard: "Сложно" }[difficulty] }}</strong><span>Режим</span><strong>{{ modes.find((item) => item.value === mode)?.title }}</strong></div>
+            <div :class="styles.summary"><span>Сложность</span><strong>{{ difficultyLabel(difficulty) }}</strong><span>Режим</span><strong>{{ gameModeLabel(mode) }}</strong></div>
           </div>
 
           <footer :class="styles.footer">

@@ -76,12 +76,14 @@ test("failed save retains the last edit and an explicit retry persists it", asyn
   store.select({ row: 0, col: 0 });
   await store.setValue(5);
   assert.equal(store.saveError, true);
+  assert.equal(store.messageTone, "error");
   assert.equal(store.game?.board[0][0], 5);
   assert.match(store.message, /Не удалось сохранить/);
   await store.setValue(5);
   assert.equal(attempts, 1);
   await store.retrySave();
   assert.equal(store.saveError, false);
+  assert.equal(store.messageTone, "success");
   await store.load("game-1");
 
   assert.equal(store.game?.board[0][0], 5);
