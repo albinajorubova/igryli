@@ -1,5 +1,5 @@
 import type { Board, CheckGameResult, Difficulty, GameDto } from "@sudoku/shared";
-import { http } from "./http";
+import { http } from "@/shared/api/http";
 
 export const gameApi = {
   create(difficulty: Difficulty) {

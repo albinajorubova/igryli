@@ -15,8 +15,6 @@ export async function buildApp() {
 
   app.get("/health", async () => ({ ok: true }));
 
-  await app.register(gameRoutes, { prefix: "/api" });
-
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
       return reply.status(400).send({
@@ -32,6 +30,8 @@ export async function buildApp() {
     app.log.error(error);
     return reply.status(500).send({ error: "Internal server error" });
   });
+
+  await app.register(gameRoutes, { prefix: "/api" });
 
   return app;
 }

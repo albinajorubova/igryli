@@ -14,7 +14,7 @@ import {
   type CheckGameResult,
   type Position,
 } from "@sudoku/shared";
-import { gameApi } from "@/shared/api/game";
+import { gameApi } from "../api/game";
 import { BoardSaveQueue } from "./board-save-queue";
 import { checkResultMessage } from "./check-result-message";
 import { useGameClock } from "./game-clock";

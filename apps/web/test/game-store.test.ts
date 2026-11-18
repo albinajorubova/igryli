@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { cloneBoard, type Board, type GameDto } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
 import { useGameStore } from "../src/entities/game/model/store";
-import { gameApi } from "../src/shared/api/game";
+import { gameApi } from "../src/entities/game/api/game";
 
 function gameDto(board: Board = PUZZLE): GameDto {
   return {

@@ -2,6 +2,7 @@ import {
   boardsEqual,
   generatePuzzle,
   hasConflicts,
+  findChangedGiven,
   isFilled,
   type Board,
   type CheckGameResult,
@@ -33,9 +34,9 @@ export const gameService = {
       throw notFound("Game");
     }
 
-    assertMatchesPuzzle(game.puzzle as Board, board);
+    assertMatchesPuzzle(game.puzzle, board);
 
-    const isComplete = isFilled(board) && boardsEqual(board, game.solution as Board);
+    const isComplete = isFilled(board) && boardsEqual(board, game.solution);
     const updated = await gameRepository.saveBoard(id, board, isComplete);
     return toGameDto(updated);
   },
@@ -46,15 +47,15 @@ export const gameService = {
       throw notFound("Game");
     }
 
-    assertMatchesPuzzle(game.puzzle as Board, board);
+    assertMatchesPuzzle(game.puzzle, board);
 
     const conflicts = hasConflicts(board);
     const complete = isFilled(board);
-    const correct = complete && boardsEqual(board, game.solution as Board);
+    const correct = complete && boardsEqual(board, game.solution);
     const correctCells: Position[] = [];
     const incorrectCells: Position[] = [];
-    const solution = game.solution as Board;
-    const puzzle = game.puzzle as Board;
+    const solution = game.solution;
+    const puzzle = game.puzzle;
     for (let row = 0; row < board.length; row += 1) {
       for (let col = 0; col < board[row].length; col += 1) {
         if (puzzle[row][col] !== 0 || board[row][col] === 0) continue;
@@ -77,12 +78,5 @@ export const gameService = {
 };
 
 function assertMatchesPuzzle(puzzle: Board, board: Board): void {
-  for (let row = 0; row < puzzle.length; row += 1) {
-    for (let col = 0; col < puzzle[row].length; col += 1) {
-      const given = puzzle[row][col];
-      if (given !== 0 && board[row][col] !== given) {
-        throw badRequest("Given cells cannot be changed");
-      }
-    }
-  }
+  if (findChangedGiven(puzzle, board)) throw badRequest("Given cells cannot be changed");
 }

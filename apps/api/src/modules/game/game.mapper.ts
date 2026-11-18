@@ -1,12 +1,12 @@
-import type { Board, GameDto } from "@sudoku/shared";
-import type { Game } from "@prisma/client";
+import type { GameDto } from "@sudoku/shared";
+import type { GameRecord } from "./game.record";
 
-export function toGameDto(game: Game): GameDto {
+export function toGameDto(game: GameRecord): GameDto {
   return {
     id: game.id,
-    puzzle: game.puzzle as Board,
-    board: game.board as Board,
-    difficulty: game.difficulty as GameDto["difficulty"],
+    puzzle: game.puzzle,
+    board: game.board,
+    difficulty: game.difficulty,
     isComplete: game.isComplete,
     createdAt: game.createdAt.toISOString(),
     updatedAt: game.updatedAt.toISOString(),

@@ -1,6 +1,16 @@
 import { BOX, EMPTY, SIZE, type Board, type Digit, type Position } from "../types";
 import { boxOrigin } from "./board";
 
+/** Returns the first clue changed in a player board, or null when all clues match. */
+export function findChangedGiven(puzzle: Board, board: Board): Position | null {
+  for (let row = 0; row < SIZE; row += 1) {
+    for (let col = 0; col < SIZE; col += 1) {
+      if (puzzle[row][col] !== EMPTY && puzzle[row][col] !== board[row][col]) return { row, col };
+    }
+  }
+  return null;
+}
+
 export function canPlace(board: Board, row: number, col: number, digit: Digit): boolean {
   for (let i = 0; i < SIZE; i += 1) {
     if (board[row][i] === digit || board[i][col] === digit) {
