@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { EMPTY, type CellValue } from "@sudoku/shared";
-import styles from "./Cell.module.scss";
+import s from "./Cell.module.scss";
 
 const props = defineProps<{
   value: CellValue;
@@ -17,16 +17,16 @@ const props = defineProps<{
 }>();
 
 const classList = computed(() => [
-  styles.cell,
-  props.given ? styles.given : "",
-  props.selected ? styles.selected : "",
-  !props.selected && props.related ? styles.related : "",
-  !props.selected && !props.conflict && props.same ? styles.same : "",
-  props.conflict ? styles.conflict : "",
-  props.correct ? styles.correct : "",
-  props.incorrect ? styles.incorrect : "",
-  props.thickRight ? styles.thickRight : "",
-  props.thickBottom ? styles.thickBottom : "",
+  s.cell,
+  props.given ? s.given : "",
+  props.selected ? s.selected : "",
+  !props.selected && props.related ? s.related : "",
+  !props.selected && !props.conflict && props.same ? s.same : "",
+  props.conflict ? s.conflict : "",
+  props.correct ? s.correct : "",
+  props.incorrect ? s.incorrect : "",
+  props.thickRight ? s.thickRight : "",
+  props.thickBottom ? s.thickBottom : "",
 ]);
 </script>
 

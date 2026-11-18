@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import styles from "./Button.module.scss";
+import s from "./Button.module.scss";
 
 withDefaults(
   defineProps<{
@@ -22,7 +22,7 @@ const emit = defineEmits<{
 <template>
   <button
     :type="type"
-    :class="[styles.button, styles[variant]]"
+    :class="[s.button, s[variant]]"
     :disabled="disabled"
     @click="emit('click')"
   >
