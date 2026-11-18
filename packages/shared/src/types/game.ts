@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { boardSchema, type Board, type Position } from "./board";
+import { boardSchema, positionSchema, type Board } from "./board";
 
 export const DIFFICULTIES = ["easy", "medium", "hard"] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
@@ -33,26 +33,29 @@ export const gameDtoSchema = z.object({
   isComplete: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
-});
+}).strict();
 
 export type GameDto = z.infer<typeof gameDtoSchema>;
 
 export const createGameBodySchema = z.object({
   difficulty: difficultySchema,
-});
+  mode: z.literal("solo").optional(),
+}).strict();
 
 export const saveGameBodySchema = z.object({
   board: boardSchema,
-});
+}).strict();
 
 export const checkGameBodySchema = z.object({
   board: boardSchema,
-});
+}).strict();
 
-export type CheckGameResult = {
-  isComplete: boolean;
-  isCorrect: boolean;
-  hasConflicts: boolean;
-  correctCells: Position[];
-  incorrectCells: Position[];
-};
+export const checkGameResultSchema = z.object({
+  isComplete: z.boolean(),
+  isCorrect: z.boolean(),
+  hasConflicts: z.boolean(),
+  correctCells: z.array(positionSchema.strict()),
+  incorrectCells: z.array(positionSchema.strict()),
+}).strict();
+
+export type CheckGameResult = z.infer<typeof checkGameResultSchema>;

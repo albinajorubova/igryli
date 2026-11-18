@@ -3,7 +3,7 @@ import { http } from "@/shared/api/http";
 
 export const gameApi = {
   create(difficulty: Difficulty) {
-    return http.post<GameDto>("/api/games", { difficulty }).then((res) => res.data);
+    return http.post<GameDto>("/api/games", { difficulty, mode: "solo" }).then((res) => res.data);
   },
 
   get(id: string) {

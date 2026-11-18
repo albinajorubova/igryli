@@ -1,9 +1,9 @@
 export type FeedbackMode = "off" | "always" | "check";
-export type GameMode = "relaxed" | "timed" | "lives";
+export type PlayMode = "relaxed" | "timed" | "lives";
 export const MAX_LIVES = 3;
 
 export type PlaySettings = {
-  mode: GameMode;
+  mode: PlayMode;
   feedback: FeedbackMode;
   hints: boolean;
   startedAt: number;

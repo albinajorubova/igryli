@@ -1,0 +1,160 @@
+import { z } from "zod";
+import { cellValueSchema, positionSchema } from "./board";
+import { difficultySchema, gameDtoSchema } from "./game";
+
+export const gameModeSchema = z.enum(["solo", "duo"]);
+export type GameMode = z.infer<typeof gameModeSchema>;
+
+export const gameRevisionSchema = z.number().int().nonnegative();
+export type GameRevision = z.infer<typeof gameRevisionSchema>;
+
+export const playerSeatSchema = z.union([z.literal(1), z.literal(2)]);
+export type PlayerSeat = z.infer<typeof playerSeatSchema>;
+
+export const roomPlayerSchema = z.object({
+  seat: playerSeatSchema,
+  joinedAt: z.string().datetime(),
+}).strict();
+export type RoomPlayer = z.infer<typeof roomPlayerSchema>;
+
+// Credentials and invites are opaque 32-byte base64url tokens. Entropy is supplied by the API.
+export const privateTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+export const soloSnapshotSchema = gameDtoSchema.extend({
+  mode: z.literal("solo"),
+  revision: gameRevisionSchema,
+}).strict();
+export type SoloSnapshot = z.infer<typeof soloSnapshotSchema>;
+
+export const roomSnapshotSchema = gameDtoSchema.extend({
+  mode: z.literal("duo"),
+  revision: gameRevisionSchema,
+  selfSeat: playerSeatSchema,
+  players: z.array(roomPlayerSchema).min(1).max(2).refine((players) =>
+    players.some((player) => player.seat === 1) && new Set(players.map((player) => player.seat)).size === players.length,
+  ),
+}).strict().refine((snapshot) => snapshot.players.some((player) => player.seat === snapshot.selfSeat));
+export type RoomSnapshot = z.infer<typeof roomSnapshotSchema>;
+
+export const gameSnapshotSchema = z.union([soloSnapshotSchema, roomSnapshotSchema]);
+export type GameSnapshot = z.infer<typeof gameSnapshotSchema>;
+
+/** Target POST /api/games body; omission of mode preserves existing solo callers. */
+export const createGameRequestSchema = z.object({
+  difficulty: difficultySchema,
+  mode: gameModeSchema.default("solo"),
+}).strict();
+export type CreateGameRequest = z.input<typeof createGameRequestSchema>;
+
+export const duoCreateResponseSchema = z.object({
+  snapshot: roomSnapshotSchema,
+  playerCredential: privateTokenSchema,
+  inviteToken: privateTokenSchema,
+}).strict();
+export const createGameResponseSchema = z.union([soloSnapshotSchema, duoCreateResponseSchema]);
+export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
+
+export const joinGameRequestSchema = z.object({
+  inviteToken: privateTokenSchema,
+}).strict();
+export const joinGameResponseSchema = z.union([
+  z.object({ snapshot: roomSnapshotSchema, playerCredential: privateTokenSchema }).strict(),
+  z.object({ snapshot: roomSnapshotSchema }).strict(),
+]);
+export type JoinGameResponse = z.infer<typeof joinGameResponseSchema>;
+
+export const cellMoveCommandSchema = z.object({
+  row: positionSchema.shape.row,
+  col: positionSchema.shape.col,
+  value: cellValueSchema,
+  expectedValue: cellValueSchema,
+  mutationId: z.string().uuid(),
+}).strict();
+export type CellMoveCommand = z.infer<typeof cellMoveCommandSchema>;
+
+export const cellMoveAckSchema = z.object({
+  mutationId: cellMoveCommandSchema.shape.mutationId,
+  revision: gameRevisionSchema.positive(),
+  actorSeat: playerSeatSchema,
+  row: positionSchema.shape.row,
+  col: positionSchema.shape.col,
+  value: cellValueSchema,
+  isComplete: z.boolean(),
+}).strict();
+export type CellMoveAck = z.infer<typeof cellMoveAckSchema>;
+
+export const errorCodeSchema = z.enum([
+  "validation_error",
+  "game_not_found",
+  "invalid_invite",
+  "room_full",
+  "unauthorized_player",
+  "immutable_given",
+  "stale_cell",
+  "game_complete",
+  "mutation_id_reused",
+  "full_board_write_forbidden",
+  "invalid_ticket",
+  "transport_unavailable",
+  "internal_error",
+]);
+export type ErrorCode = z.infer<typeof errorCodeSchema>;
+
+export const apiErrorSchema = z.object({
+  error: errorCodeSchema,
+  message: z.string(),
+}).strict();
+export type ApiError = z.infer<typeof apiErrorSchema>;
+
+export const validationErrorSchema = apiErrorSchema.extend({
+  error: z.literal("validation_error"),
+  details: z.array(z.object({
+    path: z.array(z.union([z.string(), z.number().int()])),
+    message: z.string(),
+  }).strict()),
+}).strict();
+export type ValidationError = z.infer<typeof validationErrorSchema>;
+
+export const staleCellResponseSchema = apiErrorSchema.extend({
+  error: z.literal("stale_cell"),
+  snapshot: roomSnapshotSchema,
+}).strict();
+export type StaleCellResponse = z.infer<typeof staleCellResponseSchema>;
+
+export const duoCheckRequestSchema = z.object({}).strict();
+
+export const socketTicketResponseSchema = z.object({
+  ticket: privateTokenSchema,
+  expiresAt: z.string().datetime(),
+}).strict();
+export type SocketTicketResponse = z.infer<typeof socketTicketResponseSchema>;
+
+export const socketEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("room.snapshot"),
+    snapshot: roomSnapshotSchema,
+    connectedSeats: z.array(playerSeatSchema).max(2),
+  }).strict(),
+  z.object({
+    type: z.literal("cell.changed"),
+    revision: gameRevisionSchema.positive(),
+    mutationId: cellMoveCommandSchema.shape.mutationId,
+    actorSeat: playerSeatSchema,
+    row: positionSchema.shape.row,
+    col: positionSchema.shape.col,
+    value: cellValueSchema,
+    isComplete: z.boolean(),
+  }).strict(),
+  z.object({
+    type: z.literal("game.completed"),
+    revision: gameRevisionSchema.positive(),
+    actorSeat: playerSeatSchema,
+    completedAt: z.string().datetime(),
+  }).strict(),
+  z.object({
+    type: z.literal("player.presence"),
+    seat: playerSeatSchema,
+    connected: z.boolean(),
+  }).strict(),
+]);
+export type SocketEvent = z.infer<typeof socketEventSchema>;

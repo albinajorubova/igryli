@@ -13,6 +13,19 @@ import styles from "./HomePage.module.scss";
       </p>
     </div>
 
-    <GameSettings />
+    <div :class="styles.modes" aria-label="Режим игры">
+      <section :class="styles.mode">
+        <p :class="styles.kicker">Доступно сейчас</p>
+        <h2 :class="styles.modeTitle">Один игрок</h2>
+        <p :class="styles.modeText">Решайте в своём темпе. Сложность зависит от числа открытых цифр, а не от времени решения.</p>
+        <GameSettings />
+      </section>
+      <section :class="[styles.mode, styles.unavailable]">
+        <p :class="styles.kicker">Скоро</p>
+        <h2 :class="styles.modeTitle">Два игрока</h2>
+        <p :class="styles.modeText">Одна общая сетка для вас и приглашённого друга.</p>
+        <button type="button" :class="styles.unavailableButton" disabled>Пока недоступно</button>
+      </section>
+    </div>
   </section>
 </template>

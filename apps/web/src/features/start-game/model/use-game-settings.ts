@@ -1,9 +1,9 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import type { Difficulty } from "@sudoku/shared";
-import { gameModeLabel, useGameStore, type FeedbackMode, type GameMode } from "@/entities/game";
+import { gameModeLabel, useGameStore, type FeedbackMode, type PlayMode } from "@/entities/game";
 
-const modes: { value: GameMode; title: string; detail: string }[] = [
+const modes: { value: PlayMode; title: string; detail: string }[] = [
   { value: "relaxed", title: gameModeLabel("relaxed"), detail: "Играйте без ограничений. Время просто показывает длительность партии." },
   { value: "timed", title: gameModeLabel("timed"), detail: "Решите сетку до конца таймера. Лимит зависит от сложности." },
   { value: "lives", title: gameModeLabel("lives"), detail: "Три ошибки — и игра останавливается. Неверные клетки видны сразу." },
@@ -15,7 +15,7 @@ export function useGameSettings() {
   const open = ref(false);
   const step = ref(0);
   const difficulty = ref<Difficulty>("easy");
-  const mode = ref<GameMode>("relaxed");
+  const mode = ref<PlayMode>("relaxed");
   const feedback = ref<FeedbackMode>("off");
   const hints = ref(false);
   const error = ref("");

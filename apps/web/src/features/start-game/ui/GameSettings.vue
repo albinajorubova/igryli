@@ -26,7 +26,7 @@ const { store, open, step, difficulty, mode, feedback, hints, error, dialog, tri
           <div :class="styles.progress" aria-hidden="true"><span v-for="index in 3" :key="index" :data-active="index <= step + 1" /></div>
 
           <div v-if="step === 0" :class="styles.content">
-            <p :class="styles.note">Чем меньше открытых цифр, тем больше поиска.</p>
+            <p :class="styles.note">Уровни основаны на числе открытых цифр, а не на времени решения.</p>
             <DifficultyPicker v-model="difficulty" />
           </div>
           <div v-else-if="step === 1" :class="styles.content">

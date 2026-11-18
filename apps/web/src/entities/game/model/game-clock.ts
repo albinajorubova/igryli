@@ -1,8 +1,8 @@
 import { computed, ref, type Ref } from "vue";
 import { timeLimitSeconds, type GameDto } from "@sudoku/shared";
-import type { GameMode } from "./play-settings";
+import type { PlayMode } from "./play-settings";
 
-export function useGameClock(game: Ref<GameDto | null>, mode: Ref<GameMode>) {
+export function useGameClock(game: Ref<GameDto | null>, mode: Ref<PlayMode>) {
   const startedAt = ref(Date.now());
   const finishedAt = ref<number | null>(null);
   const now = ref(Date.now());

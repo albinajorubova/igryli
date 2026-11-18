@@ -19,9 +19,9 @@ import { BoardSaveQueue } from "./board-save-queue";
 import { cellView } from "./cell-view";
 import { checkResultMessage, checkResultTone, type MessageTone } from "./check-result-message";
 import { useGameClock } from "./game-clock";
-import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type GameMode, type PlaySettings } from "./play-settings";
+import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type PlayMode, type PlaySettings } from "./play-settings";
 
-export type { FeedbackMode, GameMode } from "./play-settings";
+export type { FeedbackMode, PlayMode } from "./play-settings";
 
 export const useGameStore = defineStore("game", () => {
   const game = ref<GameDto | null>(null);
@@ -37,7 +37,7 @@ export const useGameStore = defineStore("game", () => {
   const showHints = ref(false);
   const feedback = ref<CheckGameResult | null>(null);
   const lives = ref(MAX_LIVES);
-  const gameMode = ref<GameMode>("relaxed");
+  const gameMode = ref<PlayMode>("relaxed");
   const clock = useGameClock(game, gameMode);
   const { startedAt, finishedAt, elapsedSeconds, remainingSeconds, timeExpired } = clock;
   let boardVersion = 0;
@@ -111,7 +111,7 @@ export const useGameStore = defineStore("game", () => {
     ));
   });
 
-  async function start(difficulty: Difficulty, mode: GameMode = "relaxed", selectedFeedback: FeedbackMode = "off", hints = false): Promise<string> {
+  async function start(difficulty: Difficulty, mode: PlayMode = "relaxed", selectedFeedback: FeedbackMode = "off", hints = false): Promise<string> {
     status.value = "loading";
     setMessage("");
     game.value = null;
