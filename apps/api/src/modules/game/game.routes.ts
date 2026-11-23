@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { checkGameBodySchema, createGameBodySchema, saveGameBodySchema } from "@sudoku/shared";
+import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, joinGameRequestSchema, saveGameBodySchema } from "@sudoku/shared";
 import { z } from "zod";
 import { gameService } from "./game.service";
 
@@ -7,27 +7,52 @@ const idParamsSchema = z.object({
   id: z.string().min(1),
 });
 
+function bearer(header?: string): string | undefined {
+  return /^Bearer [A-Za-z0-9_-]{43}$/.test(header ?? "") ? header?.slice(7) : undefined;
+}
+
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
   app.post("/games", async (request, reply) => {
-    const body = createGameBodySchema.parse(request.body);
-    const game = await gameService.create(body.difficulty);
+    const body = createGameRequestSchema.parse(request.body);
+    const game = await gameService.create(body.difficulty, body.mode);
     return reply.code(201).send(game);
   });
 
   app.get("/games/:id", async (request) => {
     const { id } = idParamsSchema.parse(request.params);
-    return gameService.getById(id);
+    return gameService.getById(id, bearer(request.headers.authorization));
+  });
+
+  app.post("/games/:id/join", async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const body = joinGameRequestSchema.parse(request.body);
+    const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization));
+    const { created, ...response } = result;
+    return reply.code(created ? 201 : 200).send(response);
+  });
+
+  app.patch("/games/:id/cells", async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const command = cellMoveCommandSchema.parse(request.body);
+    return gameService.move(id, command, bearer(request.headers.authorization));
+  });
+
+  app.post("/games/:id/socket-ticket", async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    duoCheckRequestSchema.parse(request.body ?? {});
+    const ticket = await gameService.socketTicket(id, bearer(request.headers.authorization));
+    return reply.code(201).send(ticket);
   });
 
   app.patch("/games/:id", async (request) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = saveGameBodySchema.parse(request.body);
-    return gameService.save(id, body.board);
+    return gameService.save(id, body.board, bearer(request.headers.authorization));
   });
 
   app.post("/games/:id/check", async (request) => {
     const { id } = idParamsSchema.parse(request.params);
-    const body = checkGameBodySchema.parse(request.body);
-    return gameService.check(id, body.board);
+    const body = z.union([checkGameBodySchema, duoCheckRequestSchema]).parse(request.body ?? {});
+    return gameService.check(id, "board" in body ? body.board : undefined, bearer(request.headers.authorization));
   });
 }

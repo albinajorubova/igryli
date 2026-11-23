@@ -1,5 +1,5 @@
 import type { Game } from "@prisma/client";
-import { boardSchema, difficultySchema } from "@sudoku/shared";
+import { boardSchema, difficultySchema, gameModeSchema, gameRevisionSchema } from "@sudoku/shared";
 import { z } from "zod";
 
 const gameRecordSchema = z.object({
@@ -8,6 +8,10 @@ const gameRecordSchema = z.object({
   board: boardSchema,
   solution: boardSchema,
   difficulty: difficultySchema,
+  mode: gameModeSchema.default("solo"),
+  revision: gameRevisionSchema.default(0),
+  inviteTokenHash: z.string().nullable().default(null),
+  inviteRedeemedAt: z.date().nullable().default(null),
   isComplete: z.boolean(),
   createdAt: z.date(),
   updatedAt: z.date(),

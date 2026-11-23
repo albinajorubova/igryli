@@ -37,11 +37,6 @@ export const gameDtoSchema = z.object({
 
 export type GameDto = z.infer<typeof gameDtoSchema>;
 
-export const createGameBodySchema = z.object({
-  difficulty: difficultySchema,
-  mode: z.literal("solo").optional(),
-}).strict();
-
 export const saveGameBodySchema = z.object({
   board: boardSchema,
 }).strict();

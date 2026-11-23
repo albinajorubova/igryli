@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardSchema, cloneBoard, gameDtoSchema } from "@sudoku/shared";
+import { boardSchema, cloneBoard, soloSnapshotSchema } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import { gameRepository } from "../src/modules/game/game.repository";
 import { gameService } from "../src/modules/game/game.service";
@@ -15,13 +15,15 @@ function persistedGame() {
     board: cloneBoard(PUZZLE),
     solution: cloneBoard(SOLUTION),
     difficulty: "easy",
+    mode: "solo",
+    revision: 0,
     isComplete: false,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   };
 }
 
-test("routes reject malformed boards before persistence", { skip: "Baseline defect: route errors currently bypass the custom Zod handler" }, async (t) => {
+test("routes reject malformed boards before persistence", async (t) => {
   const app = await buildApp();
   t.after(() => app.close());
 
@@ -82,12 +84,12 @@ test("game response contains the public board but no solution", async (t) => {
 
   const response = await app.inject({ method: "GET", url: "/api/games/game-1" });
   assert.equal(response.statusCode, 200);
-  assert.equal(gameDtoSchema.safeParse(response.json()).success, true);
+  assert.equal(soloSnapshotSchema.safeParse(response.json()).success, true);
   assert.deepEqual(boardSchema.parse(response.json().board), PUZZLE);
   assert.equal(Object.hasOwn(response.json(), "solution"), false);
 });
 
-test("unexpected persistence errors do not leak details to the client", { skip: "Baseline defect: route errors currently bypass the custom error handler" }, async (t) => {
+test("unexpected persistence errors do not leak details to the client", async (t) => {
   t.mock.method(gameRepository, "findById", async () => {
     throw new Error("private database connection string");
   });
@@ -96,5 +98,5 @@ test("unexpected persistence errors do not leak details to the client", { skip: 
 
   const response = await app.inject({ method: "GET", url: "/api/games/game-1" });
   assert.equal(response.statusCode, 500);
-  assert.deepEqual(response.json(), { error: "Internal server error" });
+  assert.deepEqual(response.json(), { error: "internal_error", message: "Internal server error" });
 });

@@ -51,6 +51,7 @@ export const duoCreateResponseSchema = z.object({
   playerCredential: privateTokenSchema,
   inviteToken: privateTokenSchema,
 }).strict();
+export type DuoCreateResponse = z.infer<typeof duoCreateResponseSchema>;
 export const createGameResponseSchema = z.union([soloSnapshotSchema, duoCreateResponseSchema]);
 export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 

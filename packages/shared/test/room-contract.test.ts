@@ -5,7 +5,6 @@ import {
   cellMoveAckSchema,
   cellMoveCommandSchema,
   checkGameResultSchema,
-  createGameBodySchema,
   createGameRequestSchema,
   createGameResponseSchema,
   duoCheckRequestSchema,
@@ -45,11 +44,11 @@ const room = {
   players: [{ seat: 1, joinedAt }],
 } as const;
 
-test("creation contracts default to solo and keep the not-yet-implemented duo mode out of the current route", () => {
+test("creation contracts default to solo and accept duo mode", () => {
   assert.equal(createGameRequestSchema.parse({ difficulty: "easy" }).mode, "solo");
   assert.equal(createGameRequestSchema.parse({ difficulty: "medium", mode: "duo" }).mode, "duo");
-  assert.equal(createGameBodySchema.safeParse({ difficulty: "easy", mode: "solo" }).success, true);
-  assert.equal(createGameBodySchema.safeParse({ difficulty: "easy", mode: "duo" }).success, false);
+  assert.equal(createGameRequestSchema.safeParse({ difficulty: "easy", mode: "solo" }).success, true);
+  assert.equal(createGameRequestSchema.safeParse({ difficulty: "easy", mode: "duo" }).success, true);
   assert.equal(createGameResponseSchema.safeParse(solo).success, true);
   assert.equal(createGameResponseSchema.safeParse({ snapshot: room, playerCredential: credential, inviteToken }).success, true);
   assert.equal(createGameResponseSchema.safeParse({ snapshot: room, playerCredential: credential }).success, false);

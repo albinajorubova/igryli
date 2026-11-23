@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloneBoard, gameDtoSchema } from "@sudoku/shared";
+import { cloneBoard, soloSnapshotSchema } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import type { GameRecord } from "../src/modules/game/game.record";
 import { gameRepository } from "../src/modules/game/game.repository";
@@ -15,6 +15,10 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
     board: cloneBoard(PUZZLE),
     solution: cloneBoard(SOLUTION),
     difficulty: "easy",
+    mode: "solo",
+    revision: 0,
+    inviteTokenHash: null,
+    inviteRedeemedAt: null,
     isComplete: false,
     createdAt: new Date("2026-11-18T12:00:00.000Z"),
     updatedAt: new Date("2026-11-18T12:00:00.000Z"),
@@ -32,7 +36,7 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
 
   const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "solo" } });
   assert.equal(created.statusCode, 201);
-  assert.equal(gameDtoSchema.safeParse(created.json()).success, true);
+  assert.equal(soloSnapshotSchema.safeParse(created.json()).success, true);
   assert.equal(Object.hasOwn(created.json(), "solution"), false);
 
   const edited = cloneBoard(PUZZLE);

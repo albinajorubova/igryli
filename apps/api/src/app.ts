@@ -19,16 +19,19 @@ export async function buildApp() {
     if (error instanceof ZodError) {
       return reply.status(400).send({
         error: "validation_error",
-        details: error.issues,
+        message: "Invalid request",
+        details: error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
       });
     }
 
     if (error instanceof HttpError) {
-      return reply.status(error.statusCode).send({ error: error.message });
+      return reply.status(error.statusCode).send(error.code
+        ? { error: error.code, message: error.message, ...error.payload }
+        : { error: error.message });
     }
 
-    app.log.error(error);
-    return reply.status(500).send({ error: "Internal server error" });
+    app.log.error({ errorType: error instanceof Error ? error.name : typeof error }, "Unexpected API error");
+    return reply.status(500).send({ error: "internal_error", message: "Internal server error" });
   });
 
   await app.register(gameRoutes, { prefix: "/api" });

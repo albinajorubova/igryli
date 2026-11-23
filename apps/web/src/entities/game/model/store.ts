@@ -13,6 +13,7 @@ import {
   type GameDto,
   type CheckGameResult,
   type Position,
+  type RoomSnapshot,
 } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import { BoardSaveQueue } from "./board-save-queue";
@@ -20,11 +21,13 @@ import { cellView } from "./cell-view";
 import { checkResultMessage, checkResultTone, type MessageTone } from "./check-result-message";
 import { useGameClock } from "./game-clock";
 import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type PlayMode, type PlaySettings } from "./play-settings";
+import { roomCredential, saveRoomCredential } from "./room-credential";
 
 export type { FeedbackMode, PlayMode } from "./play-settings";
 
 export const useGameStore = defineStore("game", () => {
   const game = ref<GameDto | null>(null);
+  const room = ref<RoomSnapshot | null>(null);
   const selected = ref<Position | null>(null);
   const status = ref<"idle" | "loading" | "ready" | "error">("idle");
   const message = ref("");
@@ -46,7 +49,7 @@ export const useGameStore = defineStore("game", () => {
   let gameEpoch = 0;
   let activeSaveCalls = 0;
   let pendingResetVersion: number | null = null;
-  const canEdit = computed(() => status.value === "ready" && !!game.value && !game.value.isComplete && !timeExpired.value &&
+  const canEdit = computed(() => status.value === "ready" && !!game.value && !room.value && !game.value.isComplete && !timeExpired.value &&
     !(gameMode.value === "lives" && lives.value === 0) && !saveError.value && !checking.value && !resetting.value);
 
   function setMessage(text: string, tone: MessageTone = "info"): void {
@@ -115,6 +118,7 @@ export const useGameStore = defineStore("game", () => {
     status.value = "loading";
     setMessage("");
     game.value = null;
+    room.value = null;
     selected.value = null;
     saveError.value = false;
     checking.value = false;
@@ -151,6 +155,7 @@ export const useGameStore = defineStore("game", () => {
     status.value = "loading";
     setMessage("");
     game.value = null;
+    room.value = null;
     selected.value = null;
     saveError.value = false;
     checking.value = false;
@@ -159,9 +164,16 @@ export const useGameStore = defineStore("game", () => {
     activeSaveCalls = 0;
     const requestEpoch = ++gameEpoch;
     saver = null;
-    let loaded: GameDto;
+    let loaded: GameDto | RoomSnapshot;
     try {
-      loaded = await gameApi.get(id);
+      const inviteToken = typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.slice(1)).get("invite");
+      const credential = roomCredential(id) ?? undefined;
+      if (inviteToken) {
+        const joined = await gameApi.join(id, inviteToken, credential);
+        if ("playerCredential" in joined) saveRoomCredential(id, joined.playerCredential);
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      }
+      loaded = await gameApi.get(id, roomCredential(id) ?? undefined);
     } catch (error) {
       if (requestEpoch !== gameEpoch) return;
       status.value = "error";
@@ -170,6 +182,12 @@ export const useGameStore = defineStore("game", () => {
     }
     if (requestEpoch !== gameEpoch) return;
     game.value = loaded;
+    if ("mode" in loaded && loaded.mode === "duo") {
+      room.value = loaded;
+      selected.value = null;
+      status.value = "ready";
+      return;
+    }
     attachSaver(id);
     const play = readPlaySettings(id, game.value.createdAt);
     gameMode.value = play.mode;
@@ -213,7 +231,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function reset(): Promise<void> {
-    if (!game.value || resetting.value || checking.value || saveError.value) {
+    if (!game.value || room.value || resetting.value || checking.value || saveError.value) {
       return;
     }
     resetting.value = true;
@@ -232,7 +250,7 @@ export const useGameStore = defineStore("game", () => {
 
   async function check(): Promise<void> {
     tickTime();
-    if (!game.value || checking.value || resetting.value || saveError.value) {
+    if (!game.value || room.value || checking.value || resetting.value || saveError.value) {
       return;
     }
     if (timeExpired.value) {
@@ -365,6 +383,7 @@ export const useGameStore = defineStore("game", () => {
 
   return {
     game,
+    room,
     selected,
     cells,
     status,

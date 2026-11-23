@@ -13,11 +13,14 @@ const { store, loadGame, reloadSaved } = useGamePage();
   <section :class="s.page">
     <div :class="s.top">
       <RouterLink :class="s.back" to="/">Назад</RouterLink>
-      <h1 :class="s.title">Игра</h1>
+      <h1 :class="s.title">{{ store.room ? "Комната" : "Игра" }}</h1>
     </div>
 
     <p v-if="store.status === 'loading'" :class="s.message">Загрузка игры…</p>
     <p v-else-if="store.game?.isComplete" :class="s.done">Сетка решена.</p>
+    <p v-else-if="store.room" :class="s.message" role="status">
+      В комнате {{ store.room.players.length }} из 2 игроков. Пока сетка доступна только для просмотра.
+    </p>
     <p v-else :class="[s.message, store.messageTone === 'error' ? s.error : '']" role="status">
       {{ store.message }}
     </p>
@@ -29,9 +32,9 @@ const { store, loadGame, reloadSaved } = useGamePage();
     <button v-if="store.status === 'error'" type="button" @click="loadGame">Повторить загрузку</button>
 
     <template v-if="store.game && store.status === 'ready'">
-      <GameToolbar />
+      <GameToolbar v-if="!store.room" />
       <SudokuGrid />
-      <Keypad />
+      <Keypad v-if="!store.room" />
     </template>
   </section>
 </template>

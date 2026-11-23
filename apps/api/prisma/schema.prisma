@@ -13,7 +13,41 @@ model Game {
   solution    Json
   board       Json
   difficulty  String
+  mode        String    @default("solo")
+  revision    Int       @default(0)
+  inviteTokenHash String? @unique
+  inviteRedeemedAt DateTime?
   isComplete  Boolean   @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+  players     GamePlayer[]
+  moves       GameMove[]
+}
+
+model GamePlayer {
+  id             String   @id @default(cuid())
+  gameId         String
+  seat           Int
+  credentialHash String   @unique
+  joinedAt       DateTime @default(now())
+  game           Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, seat])
+}
+
+model GameMove {
+  id            String   @id @default(cuid())
+  gameId        String
+  mutationId    String
+  actorSeat     Int
+  row           Int
+  col           Int
+  value         Int
+  expectedValue Int
+  revision      Int
+  isComplete    Boolean
+  createdAt     DateTime @default(now())
+  game          Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, mutationId])
 }
