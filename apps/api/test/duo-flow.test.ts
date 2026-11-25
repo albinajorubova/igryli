@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { cellMoveAckSchema, duoCreateResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
+import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
 
-const databaseUrl = process.env.SUDOKU_DB_TEST_URL;
+const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
 const { buildApp } = await import("../src/app");
 const { prisma } = await import("../src/lib/prisma");
@@ -146,4 +146,91 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   ids.push(solo.id);
   const soloRead = await app.inject({ method: "GET", url: `/api/games/${solo.id}` });
   assert.equal(soloSnapshotSchema.parse(soloRead.json()).mode, "solo");
+});
+
+test("concurrent room moves merge across cells and conflict on the same cell", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
+  const app = await buildApp();
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
+  assert.equal(created.statusCode, 201);
+  const creator = duoCreateResponseSchema.parse(created.json());
+  const id = creator.snapshot.id;
+  t.after(async () => {
+    await prisma.game.delete({ where: { id } });
+    await app.close();
+    await prisma.$disconnect();
+  });
+  const joined = await app.inject({ method: "POST", url: `/api/games/${id}/join`, payload: { inviteToken: creator.inviteToken } });
+  const friend = joinGameResponseSchema.parse(joined.json());
+  assert.ok("playerCredential" in friend);
+  const cells = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
+    value === 0 ? [{ row: rowIndex, col: colIndex }] : [],
+  ));
+  const [first, second, third] = cells;
+  assert.ok(first && second && third);
+  const url = `/api/games/${id}/cells`;
+  const submit = (credential: string, position: { row: number; col: number }, value: number, mutationId = randomUUID()) =>
+    app.inject({ method: "PATCH", url, payload: { ...position, value, expectedValue: 0, mutationId },
+      headers: { authorization: `Bearer ${credential}` } });
+
+  const independent = await Promise.all([
+    submit(creator.playerCredential, first, 1),
+    submit(friend.playerCredential, second, 2),
+  ]);
+  assert.deepEqual(independent.map((response) => response.statusCode), [200, 200]);
+  assert.deepEqual(independent.map((response) => response.json().revision).sort(), [1, 2]);
+  const collision = await Promise.all([
+    submit(creator.playerCredential, third, 3),
+    submit(friend.playerCredential, third, 4),
+  ]);
+  assert.deepEqual(collision.map((response) => response.statusCode).sort(), [200, 409]);
+  const winner = collision.find((response) => response.statusCode === 200);
+  const loser = collision.find((response) => response.statusCode === 409);
+  assert.ok(winner && loser);
+  assert.equal(loser.json().error, "stale_cell");
+  assert.equal(loser.json().snapshot.board[third.row][third.col], winner.json().value);
+  const latest = await app.inject({ method: "GET", url: `/api/games/${id}`,
+    headers: { authorization: `Bearer ${creator.playerCredential}` } });
+  assert.equal(latest.json().revision, 3);
+  assert.equal(latest.json().board[first.row][first.col], 1);
+  assert.equal(latest.json().board[second.row][second.col], 2);
+  assert.equal(latest.json().board[third.row][third.col], winner.json().value);
+});
+
+test("a final cell move persists completion for both seats and remains idempotent", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
+  const app = await buildApp();
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
+  const creator = duoCreateResponseSchema.parse(created.json());
+  const id = creator.snapshot.id;
+  t.after(async () => {
+    await prisma.game.delete({ where: { id } });
+    await app.close();
+    await prisma.$disconnect();
+  });
+  const joined = await app.inject({ method: "POST", url: `/api/games/${id}/join`, payload: { inviteToken: creator.inviteToken } });
+  const friend = joinGameResponseSchema.parse(joined.json());
+  assert.ok("playerCredential" in friend);
+  const stored = await prisma.game.findUniqueOrThrow({ where: { id } });
+  const solution = boardSchema.parse(stored.solution);
+  const last = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
+    value === 0 ? [{ row: rowIndex, col: colIndex }] : [],
+  ))[0];
+  assert.ok(last);
+  const board = cloneBoard(solution);
+  board[last.row][last.col] = 0;
+  await prisma.game.update({ where: { id }, data: { board } });
+  const command = { ...last, expectedValue: 0, value: solution[last.row][last.col], mutationId: randomUUID() };
+  const headers = { authorization: `Bearer ${friend.playerCredential}` };
+  const finalMove = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, payload: command, headers });
+  assert.equal(finalMove.statusCode, 200);
+  assert.equal(cellMoveAckSchema.parse(finalMove.json()).isComplete, true);
+  const retry = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, payload: command, headers });
+  assert.deepEqual(retry.json(), finalMove.json());
+  for (const credential of [creator.playerCredential, friend.playerCredential]) {
+    const loaded = await app.inject({ method: "GET", url: `/api/games/${id}`,
+      headers: { authorization: `Bearer ${credential}` } });
+    const snapshot = roomSnapshotSchema.parse(loaded.json());
+    assert.equal(snapshot.isComplete, true);
+    assert.equal(snapshot.revision, 1);
+    assert.deepEqual(snapshot.board, solution);
+  }
 });

@@ -18,8 +18,9 @@ const { store, loadGame, reloadSaved } = useGamePage();
 
     <p v-if="store.status === 'loading'" :class="s.message">Загрузка игры…</p>
     <p v-else-if="store.game?.isComplete" :class="s.done">Сетка решена.</p>
-    <p v-else-if="store.room" :class="s.message" role="status">
-      В комнате {{ store.room.players.length }} из 2 игроков. Пока сетка доступна только для просмотра.
+    <p v-else-if="store.room" :class="[s.message, store.messageTone === 'error' ? s.error : '']" role="status">
+      {{ store.roomConnection === 'ready' ? 'Подключено' : store.roomConnection === 'disconnected' ? 'Нет соединения' : 'Синхронизация…' }}
+      · Игроков: {{ store.room.players.length }} из 2. {{ store.message }}
     </p>
     <p v-else :class="[s.message, store.messageTone === 'error' ? s.error : '']" role="status">
       {{ store.message }}
@@ -33,8 +34,9 @@ const { store, loadGame, reloadSaved } = useGamePage();
 
     <template v-if="store.game && store.status === 'ready'">
       <GameToolbar v-if="!store.room" />
+      <button v-else type="button" :disabled="!store.canEdit" @click="store.check">Проверить</button>
       <SudokuGrid />
-      <Keypad v-if="!store.room" />
+      <Keypad />
     </template>
   </section>
 </template>

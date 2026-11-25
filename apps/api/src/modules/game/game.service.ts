@@ -18,6 +18,7 @@ import { toRoomSnapshot, toSoloSnapshot } from "./game.mapper";
 import { gameRepository } from "./game.repository";
 import type { GameRecord } from "./game.record";
 import { issueSocketTicket } from "./socket-ticket";
+import { publishRoomMove } from "./room-live";
 
 function newToken(): string {
   return randomBytes(32).toString("base64url");
@@ -42,6 +43,12 @@ async function snapshot(game: GameRecord, seat: PlayerSeat) {
 }
 
 export const gameService = {
+  async roomSnapshot(id: string, seat: PlayerSeat) {
+    const game = await gameRepository.findById(id);
+    if (!game || game.mode !== "duo") throw notFound("Game");
+    return snapshot(game, seat);
+  },
+
   async create(difficulty: Difficulty, mode: GameMode = "solo") {
     const generated = generatePuzzle(difficulty);
     if (mode === "duo") {
@@ -89,7 +96,9 @@ export const gameService = {
     const seat = await authorizedSeat(game, credential);
     const result = await gameRepository.applyMove(id, seat, command);
     switch (result.kind) {
-      case "accepted": return result.ack;
+      case "accepted":
+        if (result.committed) publishRoomMove(id, result.ack);
+        return result.ack;
       case "missing": throw notFound("Game");
       case "reused": throw gameError(409, "mutation_id_reused", "Mutation ID was already used");
       case "complete": throw gameError(409, "game_complete", "Game is complete");

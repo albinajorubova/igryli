@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { cloneBoard, type RoomSnapshot } from "@sudoku/shared";
+import { PUZZLE } from "../../../packages/shared/test/fixtures";
+import { applyCommittedCell } from "../src/entities/game/model/room-revision";
+
+const room: RoomSnapshot = {
+  id: "room", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), difficulty: "easy",
+  isComplete: false, createdAt: "2026-11-19T00:00:00.000Z", updatedAt: "2026-11-19T00:00:00.000Z",
+  mode: "duo", revision: 0, selfSeat: 1, players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }],
+};
+
+test("room revisions apply committed digits and clears in order without mutating a prior snapshot", () => {
+  const digit = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: false });
+  assert.equal(digit.kind, "applied");
+  assert.equal(digit.room.board[0][0], 5);
+  assert.equal(room.board[0][0], 0);
+  const clear = applyCommittedCell(digit.room, { revision: 2, row: 0, col: 0, value: 0, isComplete: false });
+  assert.equal(clear.kind, "applied");
+  assert.equal(clear.room.board[0][0], 0);
+  assert.equal(clear.room.revision, 2);
+});
+
+test("duplicate events are ignored and a revision gap requests resynchronization", () => {
+  const newer = applyCommittedCell(room, { revision: 2, row: 0, col: 0, value: 5, isComplete: false });
+  assert.equal(newer.kind, "gap");
+  assert.equal(newer.room, room);
+  const applied = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: true });
+  assert.equal(applied.room.isComplete, true);
+  const duplicate = applyCommittedCell(applied.room, { revision: 1, row: 0, col: 0, value: 2, isComplete: false });
+  assert.equal(duplicate.kind, "ignored");
+  assert.equal(duplicate.room.board[0][0], 5);
+  assert.equal(duplicate.room.isComplete, true);
+});

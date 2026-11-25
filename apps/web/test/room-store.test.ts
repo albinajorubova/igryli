@@ -6,7 +6,7 @@ import { PUZZLE } from "../../../packages/shared/test/fixtures";
 import { gameApi } from "../src/entities/game/api/game";
 import { useGameStore } from "../src/entities/game/model/store";
 
-test("an invite is redeemed once, removed from the URL, and the room stays read only", async (t) => {
+test("an invite is redeemed once and the room stays read only while offline", async (t) => {
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: (key: string) => values.get(key) ?? null,

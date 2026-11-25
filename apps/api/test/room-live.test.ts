@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { createConnection, type Socket } from "node:net";
+import test from "node:test";
+import Fastify from "fastify";
+import { socketEventSchema, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
+import { PUZZLE } from "../../../packages/shared/test/fixtures";
+import { attachRoomLive, publishRoomMove } from "../src/modules/game/room-live";
+import { issueSocketTicket } from "../src/modules/game/socket-ticket";
+
+const origin = "http://localhost:5173";
+const room: RoomSnapshot = {
+  id: "room-transport", puzzle: PUZZLE, board: PUZZLE, difficulty: "easy", isComplete: false,
+  createdAt: "2026-11-19T00:00:00.000Z", updatedAt: "2026-11-19T00:00:00.000Z",
+  mode: "duo", revision: 0, selfSeat: 1,
+  players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }, { seat: 2, joinedAt: "2026-11-19T00:00:00.000Z" }],
+};
+
+class TestSocket {
+  private input = Buffer.alloc(0);
+  private status: number | null = null;
+  private events: SocketEvent[] = [];
+  private waiters: ((event: SocketEvent) => void)[] = [];
+  private headerWaiter: ((status: number) => void) | null = null;
+
+  constructor(readonly socket: Socket) {
+    socket.on("data", (chunk: Buffer) => this.receive(chunk));
+  }
+
+  header(): Promise<number> {
+    if (this.status !== null) return Promise.resolve(this.status);
+    return new Promise((resolve) => { this.headerWaiter = resolve; });
+  }
+
+  next(label = "event"): Promise<SocketEvent> {
+    const queued = this.events.shift();
+    if (queued) return Promise.resolve(queued);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 2000);
+      this.waiters.push((event) => { clearTimeout(timer); resolve(event); });
+    });
+  }
+
+  private receive(chunk: Buffer): void {
+    this.input = Buffer.concat([this.input, chunk]);
+    if (this.status === null) {
+      const end = this.input.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      this.status = Number(/^HTTP\/1\.1 (\d+)/.exec(this.input.subarray(0, end).toString())?.[1]);
+      this.input = this.input.subarray(end + 4);
+      this.headerWaiter?.(this.status);
+    }
+    while (this.input.length >= 2) {
+      const code = this.input[1] & 0x7f;
+      const offset = code === 126 ? 4 : 2;
+      if (this.input.length < offset) return;
+      const length = code === 126 ? this.input.readUInt16BE(2) : code;
+      if (this.input.length < offset + length) return;
+      const opcode = this.input[0] & 0x0f;
+      const payload = this.input.subarray(offset, offset + length);
+      this.input = this.input.subarray(offset + length);
+      if (opcode !== 1) continue;
+      const event = socketEventSchema.parse(JSON.parse(payload.toString()));
+      const waiter = this.waiters.shift();
+      if (waiter) waiter(event);
+      else this.events.push(event);
+    }
+  }
+}
+
+async function connect(port: number, ticket: string): Promise<TestSocket> {
+  const socket = createConnection({ host: "127.0.0.1", port });
+  const client = new TestSocket(socket);
+  socket.write([
+    "GET /api/games/room-transport/live HTTP/1.1",
+    `Host: 127.0.0.1:${port}`,
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    `Origin: ${origin}`,
+    "Sec-WebSocket-Version: 13",
+    `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+    `Sec-WebSocket-Protocol: sudoku.v1, ticket.${ticket}`,
+    "", "",
+  ].join("\r\n"));
+  return client;
+}
+
+test("one-use socket tickets yield snapshots, committed moves, completion and presence", async (t) => {
+  const app = Fastify({ logger: false });
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...room, selfSeat: seat }));
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const port = Number(new URL(address).port);
+  const clients: TestSocket[] = [];
+  t.after(async () => {
+    for (const client of clients) client.socket.destroy();
+    await app.close();
+  });
+
+  const firstTicket = issueSocketTicket(room.id, 1).ticket;
+  const first = await connect(port, firstTicket);
+  clients.push(first);
+  assert.equal(await first.header(), 101);
+  const initial = await first.next("first snapshot");
+  assert.equal(initial.type, "room.snapshot");
+  if (initial.type === "room.snapshot") assert.deepEqual(initial.connectedSeats, [1]);
+  assert.deepEqual(await first.next("first presence"), { type: "player.presence", seat: 1, connected: true });
+
+  const replay = await connect(port, firstTicket);
+  clients.push(replay);
+  assert.equal(await replay.header(), 401);
+
+  const second = await connect(port, issueSocketTicket(room.id, 2).ticket);
+  clients.push(second);
+  assert.equal(await second.header(), 101);
+  const secondInitial = await second.next("second snapshot");
+  assert.equal(secondInitial.type, "room.snapshot");
+  if (secondInitial.type === "room.snapshot") assert.deepEqual(secondInitial.connectedSeats, [1, 2]);
+  assert.deepEqual(await first.next("friend joined"), { type: "player.presence", seat: 2, connected: true });
+  assert.deepEqual(await second.next("friend presence"), { type: "player.presence", seat: 2, connected: true });
+
+  const ack = { mutationId: randomUUID(), revision: 1, actorSeat: 1 as const, row: 0, col: 0, value: 5, isComplete: true };
+  publishRoomMove(room.id, ack);
+  for (const client of [first, second]) {
+    assert.deepEqual(await client.next("cell changed"), { type: "cell.changed", ...ack });
+    const completed = await client.next("game completed");
+    assert.equal(completed.type, "game.completed");
+    if (completed.type === "game.completed") assert.equal(completed.revision, 1);
+  }
+  second.socket.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0]));
+  assert.deepEqual(await first.next("friend left"), { type: "player.presence", seat: 2, connected: false });
+});

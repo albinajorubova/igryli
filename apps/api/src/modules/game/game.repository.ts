@@ -74,7 +74,7 @@ export const gameRepository = {
           actorSeat: playerSeatSchema.parse(previous.actorSeat), row: previous.row, col: previous.col,
           value: previous.value, isComplete: previous.isComplete,
         };
-        return { kind: "accepted" as const, ack };
+        return { kind: "accepted" as const, ack, committed: false };
       }
       if (game.isComplete) return { kind: "complete" as const };
       if (game.puzzle[command.row][command.col] !== 0) return { kind: "given" as const };
@@ -94,7 +94,7 @@ export const gameRepository = {
         mutationId: command.mutationId, revision, actorSeat: seat,
         row: command.row, col: command.col, value: command.value, isComplete,
       };
-      return { kind: "accepted" as const, ack };
+      return { kind: "accepted" as const, ack, committed: true };
     });
   },
 

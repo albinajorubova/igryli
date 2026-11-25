@@ -1,4 +1,5 @@
 import { defineStore } from "pinia";
+import axios from "axios";
 import { computed, ref } from "vue";
 import {
   boardsEqual,
@@ -14,6 +15,9 @@ import {
   type CheckGameResult,
   type Position,
   type RoomSnapshot,
+  type SocketEvent,
+  type PlayerSeat,
+  staleCellResponseSchema,
 } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import { BoardSaveQueue } from "./board-save-queue";
@@ -22,12 +26,17 @@ import { checkResultMessage, checkResultTone, type MessageTone } from "./check-r
 import { useGameClock } from "./game-clock";
 import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type PlayMode, type PlaySettings } from "./play-settings";
 import { roomCredential, saveRoomCredential } from "./room-credential";
+import { RoomLive, type RoomConnectionState } from "./room-live";
+import { applyCommittedCell } from "./room-revision";
 
 export type { FeedbackMode, PlayMode } from "./play-settings";
 
 export const useGameStore = defineStore("game", () => {
   const game = ref<GameDto | null>(null);
   const room = ref<RoomSnapshot | null>(null);
+  const roomConnection = ref<RoomConnectionState>("disconnected");
+  const connectedSeats = ref<PlayerSeat[]>([]);
+  const roomPending = ref(false);
   const selected = ref<Position | null>(null);
   const status = ref<"idle" | "loading" | "ready" | "error">("idle");
   const message = ref("");
@@ -49,8 +58,73 @@ export const useGameStore = defineStore("game", () => {
   let gameEpoch = 0;
   let activeSaveCalls = 0;
   let pendingResetVersion: number | null = null;
-  const canEdit = computed(() => status.value === "ready" && !!game.value && !room.value && !game.value.isComplete && !timeExpired.value &&
-    !(gameMode.value === "lives" && lives.value === 0) && !saveError.value && !checking.value && !resetting.value);
+  let live: RoomLive | null = null;
+  let resyncing = false;
+  const canEdit = computed(() => status.value === "ready" && !!game.value && !game.value.isComplete &&
+    (room.value ? roomConnection.value === "ready" && !roomPending.value : !timeExpired.value && !(gameMode.value === "lives" && lives.value === 0)) &&
+    !saveError.value && !checking.value && !resetting.value);
+
+  function stopRoomLive(): void {
+    live?.stop();
+    live = null;
+    connectedSeats.value = [];
+    roomConnection.value = "disconnected";
+    roomPending.value = false;
+  }
+
+  function setRoom(snapshot: RoomSnapshot): void {
+    room.value = snapshot;
+    game.value = snapshot;
+  }
+
+  async function resyncRoom(): Promise<void> {
+    if (!room.value || resyncing) return;
+    resyncing = true;
+    roomConnection.value = "syncing";
+    const id = room.value.id;
+    const epoch = gameEpoch;
+    try {
+      const loaded = await gameApi.get(id, roomCredential(id) ?? undefined);
+      if (epoch === gameEpoch && loaded.mode === "duo" && room.value?.id === id) {
+        if (loaded.revision >= room.value.revision) setRoom(loaded);
+        if (live && roomConnection.value === "syncing") roomConnection.value = "ready";
+      }
+    } catch {
+      if (epoch === gameEpoch) {
+        setMessage("Не удалось синхронизировать комнату. Повторяем подключение.", "error");
+        live?.reconnect();
+      }
+    } finally {
+      resyncing = false;
+    }
+  }
+
+  function onRoomEvent(event: SocketEvent): void {
+    if (!room.value) return;
+    if (event.type === "room.snapshot") {
+      if (event.snapshot.revision >= room.value.revision) setRoom(event.snapshot);
+      connectedSeats.value = event.connectedSeats;
+    } else if (event.type === "cell.changed") {
+      const applied = applyCommittedCell(room.value, event);
+      if (applied.kind === "gap") void resyncRoom();
+      else if (applied.kind === "applied") setRoom(applied.room);
+    } else if (event.type === "game.completed") {
+      if (event.revision === room.value.revision) setRoom({ ...room.value, isComplete: true });
+      else if (event.revision > room.value.revision) void resyncRoom();
+    } else {
+      connectedSeats.value = event.connected
+        ? [...new Set([...connectedSeats.value, event.seat])].sort()
+        : connectedSeats.value.filter((seat) => seat !== event.seat);
+      if (event.connected && !room.value.players.some((player) => player.seat === event.seat)) void resyncRoom();
+    }
+  }
+
+  function startRoomLive(id: string): void {
+    const credential = roomCredential(id);
+    if (!credential || typeof WebSocket === "undefined") return;
+    live = new RoomLive(id, credential, (state) => { roomConnection.value = state; }, onRoomEvent);
+    live.start();
+  }
 
   function setMessage(text: string, tone: MessageTone = "info"): void {
     message.value = text;
@@ -115,6 +189,7 @@ export const useGameStore = defineStore("game", () => {
   });
 
   async function start(difficulty: Difficulty, mode: PlayMode = "relaxed", selectedFeedback: FeedbackMode = "off", hints = false): Promise<string> {
+    stopRoomLive();
     status.value = "loading";
     setMessage("");
     game.value = null;
@@ -152,6 +227,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function load(id: string): Promise<void> {
+    stopRoomLive();
     status.value = "loading";
     setMessage("");
     game.value = null;
@@ -183,9 +259,10 @@ export const useGameStore = defineStore("game", () => {
     if (requestEpoch !== gameEpoch) return;
     game.value = loaded;
     if ("mode" in loaded && loaded.mode === "duo") {
-      room.value = loaded;
+      setRoom(loaded);
       selected.value = null;
       status.value = "ready";
+      startRoomLive(id);
       return;
     }
     attachSaver(id);
@@ -208,7 +285,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function setValue(value: CellValue): Promise<void> {
-    tickTime();
+    if (!room.value) tickTime();
     if (!canEdit.value || !game.value || !selected.value) {
       return;
     }
@@ -218,6 +295,37 @@ export const useGameStore = defineStore("game", () => {
 
     const position = { ...selected.value };
     if (game.value.board[position.row][position.col] === value) return;
+    if (room.value) {
+      const currentRoom = room.value;
+      const epoch = gameEpoch;
+      const credential = roomCredential(currentRoom.id);
+      if (!credential) return;
+      roomPending.value = true;
+      setMessage("Сохраняем ход…");
+      try {
+        const ack = await gameApi.move(currentRoom.id, {
+          ...position, value, expectedValue: currentRoom.board[position.row][position.col], mutationId: crypto.randomUUID(),
+        }, credential);
+        if (epoch !== gameEpoch || room.value?.id !== currentRoom.id) return;
+        const applied = applyCommittedCell(room.value, ack);
+        if (applied.kind === "applied") setRoom(applied.room);
+        else if (applied.kind === "gap") await resyncRoom();
+        setMessage(ack.isComplete ? "Сетка решена." : "Ход сохранён.", ack.isComplete ? "success" : "info");
+      } catch (error) {
+        if (epoch !== gameEpoch || room.value?.id !== currentRoom.id) return;
+        const stale = axios.isAxiosError(error) ? staleCellResponseSchema.safeParse(error.response?.data) : null;
+        if (stale?.success) {
+          if (stale.data.snapshot.revision >= room.value.revision) setRoom(stale.data.snapshot);
+          setMessage("Клетка уже изменена другим игроком. Показано сохранённое значение.", "error");
+        } else {
+          await resyncRoom();
+          setMessage("Не удалось сохранить ход. Сетка обновлена с сервера.", "error");
+        }
+      } finally {
+        if (epoch === gameEpoch) roomPending.value = false;
+      }
+      return;
+    }
     const next = cloneBoard(game.value.board);
     next[position.row][position.col] = value;
     game.value = { ...game.value, board: next };
@@ -249,8 +357,23 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function check(): Promise<void> {
+    if (room.value) {
+      if (!canEdit.value || checking.value) return;
+      checking.value = true;
+      try {
+        const credential = roomCredential(room.value.id);
+        if (!credential) return;
+        const result = await gameApi.checkRoom(room.value.id, credential);
+        setMessage(checkResultMessage(result), checkResultTone(result));
+      } catch {
+        setMessage("Не удалось проверить игру. Попробуйте ещё раз.", "error");
+      } finally {
+        checking.value = false;
+      }
+      return;
+    }
     tickTime();
-    if (!game.value || room.value || checking.value || resetting.value || saveError.value) {
+    if (!game.value || checking.value || resetting.value || saveError.value) {
       return;
     }
     if (timeExpired.value) {
@@ -384,6 +507,9 @@ export const useGameStore = defineStore("game", () => {
   return {
     game,
     room,
+    roomConnection,
+    connectedSeats,
+    roomPending,
     selected,
     cells,
     status,
@@ -410,6 +536,7 @@ export const useGameStore = defineStore("game", () => {
     check,
     retrySave,
     reloadSaved,
+    stopRoomLive,
     moveSelection,
   };
 });

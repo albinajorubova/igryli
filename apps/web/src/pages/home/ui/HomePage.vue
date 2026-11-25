@@ -49,7 +49,7 @@ async function createRoom(): Promise<void> {
       <section :class="s.mode">
         <p :class="s.kicker">Комната по приглашению</p>
         <h2 :class="s.modeTitle">Два игрока</h2>
-        <p :class="s.modeText">Пригласите друга в общую комнату. Пока сетка доступна только для просмотра.</p>
+        <p :class="s.modeText">Пригласите друга в общую комнату и решайте одну сетку вместе.</p>
         <template v-if="roomId">
           <label :class="s.roomLabel" for="invite-link">Ссылка для друга</label>
           <input id="invite-link" :class="s.inviteLink" :value="inviteLink" readonly @focus="($event.target as HTMLInputElement).select()" />

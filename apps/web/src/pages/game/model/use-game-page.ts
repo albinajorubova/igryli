@@ -33,6 +33,7 @@ export function useGamePage() {
   });
 
   onUnmounted(() => {
+    store.stopRoomLive();
     window.removeEventListener("beforeunload", warnBeforeUnload);
     clearInterval(timer);
   });

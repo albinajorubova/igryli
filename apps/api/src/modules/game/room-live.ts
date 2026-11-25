@@ -1,0 +1,139 @@
+import { createHash } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
+import type { FastifyInstance } from "fastify";
+import type { CellMoveAck, PlayerSeat, RoomSnapshot, SocketEvent } from "@sudoku/shared";
+import { consumeSocketTicket } from "./socket-ticket";
+
+type Peer = { socket: Socket; seat: PlayerSeat; ready: boolean; queued: SocketEvent[]; input: Buffer };
+const rooms = new Map<string, Set<Peer>>();
+const maxFrameBytes = 1024;
+const maxQueuedEvents = 128;
+
+function frame(opcode: number, payload: Buffer): Buffer {
+  const header = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length])
+    : Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 255]);
+  return Buffer.concat([header, payload]);
+}
+
+function send(peer: Peer, event: SocketEvent): void {
+  if (!peer.ready) {
+    if (peer.queued.length >= maxQueuedEvents) {
+      peer.socket.destroy();
+      return;
+    }
+    peer.queued.push(event);
+  } else if (!peer.socket.destroyed) {
+    peer.socket.write(frame(1, Buffer.from(JSON.stringify(event))));
+  }
+}
+
+function publish(gameId: string, event: SocketEvent): void {
+  for (const peer of rooms.get(gameId) ?? []) send(peer, event);
+}
+
+function connectedSeats(gameId: string): PlayerSeat[] {
+  return [...new Set([...(rooms.get(gameId) ?? [])].map((peer) => peer.seat))].sort();
+}
+
+export function publishRoomMove(gameId: string, ack: CellMoveAck): void {
+  publish(gameId, { type: "cell.changed", ...ack });
+  if (ack.isComplete) {
+    publish(gameId, { type: "game.completed", revision: ack.revision, actorSeat: ack.actorSeat, completedAt: new Date().toISOString() });
+  }
+}
+
+function reject(socket: Socket, status: number, reason: string): void {
+  socket.end(`HTTP/1.1 ${status} ${reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+}
+
+function readFrames(peer: Peer, chunk: Buffer): void {
+  peer.input = Buffer.concat([peer.input, chunk]);
+  while (peer.input.length >= 2) {
+    const first = peer.input[0];
+    const second = peer.input[1];
+    const lengthCode = second & 0x7f;
+    if (lengthCode === 126 && peer.input.length < 4) return;
+    if ((first & 0x70) !== 0 || (first & 0x80) === 0 || (second & 0x80) === 0 || lengthCode === 127) {
+      peer.socket.destroy();
+      return;
+    }
+    const length = lengthCode === 126 ? peer.input.readUInt16BE(2) : lengthCode;
+    const offset = lengthCode === 126 ? 4 : 2;
+    if (length > maxFrameBytes || peer.input.length > maxFrameBytes + 16) {
+      peer.socket.destroy();
+      return;
+    }
+    if (peer.input.length < offset + 4 + length) return;
+    const payload = Buffer.from(peer.input.subarray(offset + 4, offset + 4 + length));
+    for (let i = 0; i < payload.length; i += 1) payload[i] ^= peer.input[offset + (i % 4)];
+    peer.input = peer.input.subarray(offset + 4 + length);
+    const opcode = first & 0x0f;
+    if (opcode === 8) {
+      peer.socket.end(frame(8, Buffer.alloc(0)));
+      return;
+    }
+    if (opcode === 9) peer.socket.write(frame(10, payload));
+    else if (opcode !== 10) {
+      peer.socket.destroy();
+      return;
+    }
+  }
+}
+
+/** Installs the single-instance room stream on Fastify's HTTP server. */
+export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot: (id: string, seat: PlayerSeat) => Promise<RoomSnapshot>): void {
+  const peers = new Set<Peer>();
+  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
+    const match = /^\/api\/games\/([^/?]+)\/live$/.exec(request.url ?? "");
+    if (!match) return reject(socket, 404, "Not Found");
+    let id: string;
+    try { id = decodeURIComponent(match[1]); } catch { return reject(socket, 404, "Not Found"); }
+    const protocols = (request.headers["sec-websocket-protocol"] ?? "").split(",").map((item) => item.trim());
+    const ticket = protocols.find((item) => /^ticket\.[A-Za-z0-9_-]{43}$/.test(item))?.slice(7);
+    const key = request.headers["sec-websocket-key"];
+    if (request.headers.origin !== origin || request.headers.upgrade?.toLowerCase() !== "websocket" ||
+      request.headers["sec-websocket-version"] !== "13" || typeof key !== "string" ||
+      Buffer.from(key, "base64").length !== 16 || !protocols.includes("sudoku.v1") || !ticket) {
+      return reject(socket, 401, "Unauthorized");
+    }
+    const seat = consumeSocketTicket(id, ticket);
+    if (!seat) return reject(socket, 401, "Unauthorized");
+    const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: sudoku.v1\r\n\r\n`);
+    socket.setKeepAlive(true);
+    const peer: Peer = { socket, seat, ready: false, queued: [], input: Buffer.alloc(0) };
+    const room = rooms.get(id) ?? new Set<Peer>();
+    const wasConnected = [...room].some((member) => member.seat === seat);
+    room.add(peer);
+    rooms.set(id, room);
+    peers.add(peer);
+    socket.on("data", (chunk: Buffer) => readFrames(peer, chunk));
+    socket.on("close", () => {
+      peers.delete(peer);
+      room.delete(peer);
+      if (room.size === 0) rooms.delete(id);
+      if (![...room].some((member) => member.seat === seat)) {
+        publish(id, { type: "player.presence", seat, connected: false });
+      }
+    });
+    socket.on("error", () => socket.destroy());
+    if (head.length) readFrames(peer, head);
+    void getSnapshot(id, seat).then((snapshot) => {
+      if (socket.destroyed) return;
+      socket.write(frame(1, Buffer.from(JSON.stringify({ type: "room.snapshot", snapshot, connectedSeats: connectedSeats(id) }))));
+      peer.ready = true;
+      for (const event of peer.queued) send(peer, event);
+      peer.queued = [];
+      if (!wasConnected) publish(id, { type: "player.presence", seat, connected: true });
+    }).catch((error: unknown) => {
+      app.log.error({ errorType: error instanceof Error ? error.name : typeof error }, "Room snapshot failed");
+      socket.destroy();
+    });
+  };
+  app.server.on("upgrade", upgrade);
+  app.addHook("preClose", async () => {
+    app.server.off("upgrade", upgrade);
+    for (const peer of peers) peer.socket.destroy();
+  });
+}
