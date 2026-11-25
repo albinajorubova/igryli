@@ -16,6 +16,7 @@ test("the creation route passes duo mode and returns private create response", a
         board: Array.from({ length: 9 }, () => Array(9).fill(0)), difficulty: "easy",
         isComplete: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         mode: "duo", revision: 0, selfSeat: 1, players: [{ seat: 1, joinedAt: new Date().toISOString() }],
+        settings: { difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false }, remainingLives: 3,
       },
       playerCredential: "a".repeat(43), inviteToken: "b".repeat(43),
     };

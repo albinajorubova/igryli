@@ -17,7 +17,7 @@ export function difficultyLabel(difficulty: Difficulty): string {
   return difficultyLabels[difficulty];
 }
 
-export function gameModeLabel(mode: PlayMode): string {
+export function playModeLabel(mode: PlayMode): string {
   return modeLabels[mode];
 }
 

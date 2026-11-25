@@ -3,8 +3,8 @@ import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import { cloneBoard, type Board, type GameDto } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { useGameStore } from "../src/entities/game/model/store";
-import { gameApi } from "../src/entities/game/api/game";
+import { useGameStore } from "@/entities/game/model/store";
+import { gameApi } from "@/entities/game/api/game";
 
 function gameDto(board: Board = PUZZLE): GameDto {
   return {
@@ -39,7 +39,7 @@ test("rapid edits are saved in order and the last value survives reload", async 
   const firstSave = new Promise<void>((resolve) => { releaseFirst = resolve; });
 
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     requests.push(cloneBoard(board));
     if (requests.length === 1) await firstSave;
     serverBoard = cloneBoard(board);
@@ -65,7 +65,7 @@ test("failed save retains the last edit and an explicit retry persists it", asyn
   let serverBoard = cloneBoard(PUZZLE);
   let attempts = 0;
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     attempts += 1;
     if (attempts === 1) throw new Error("temporary outage");
     serverBoard = cloneBoard(board);
@@ -96,7 +96,7 @@ test("a failed in-flight save retries the latest queued edit", async (t) => {
   let attempts = 0;
   let serverBoard = cloneBoard(PUZZLE);
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     attempts += 1;
     if (attempts === 1) {
       await firstGate;
@@ -138,12 +138,12 @@ test("check waits for the latest board save before asking the server", async (t)
   const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
   const events: string[] = [];
   t.mock.method(gameApi, "get", async () => gameDto());
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     events.push(`save:${board[0][0]}`);
     await saveGate;
     return gameDto(board);
   });
-  t.mock.method(gameApi, "check", async (_id, board) => {
+  t.mock.method(gameApi, "check", async (_id: string, board: Board) => {
     events.push(`check:${board[0][0]}`);
     return { isCorrect: false, isComplete: false, hasConflicts: false, correctCells: [], incorrectCells: [] };
   });
@@ -166,7 +166,7 @@ test("reset restores givens on the server before resetting the session", async (
   const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
   let serverBoard = cloneBoard(edited);
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     await saveGate;
     serverBoard = cloneBoard(board);
     return gameDto(board);
@@ -189,7 +189,7 @@ test("a failed reset completes only after retry saves the original puzzle", asyn
   let serverBoard = cloneBoard(edited);
   let attempts = 0;
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     attempts += 1;
     if (attempts === 1) throw new Error("offline");
     serverBoard = cloneBoard(board);
@@ -209,7 +209,7 @@ test("a failed reset completes only after retry saves the original puzzle", asyn
 
 test("failed loading clears the previously opened game", async (t) => {
   const store = prepareStore();
-  t.mock.method(gameApi, "get", async (id) => {
+  t.mock.method(gameApi, "get", async (id: string) => {
     if (id === "missing") throw new Error("not found");
     return gameDto();
   });
@@ -223,7 +223,7 @@ test("a late response cannot replace a newly opened game", async (t) => {
   const store = prepareStore();
   let releaseFirst: (() => void) | undefined;
   const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
-  t.mock.method(gameApi, "get", async (id) => {
+  t.mock.method(gameApi, "get", async (id: string) => {
     if (id === "older") await firstGate;
     return { ...gameDto(), id };
   });
@@ -233,4 +233,17 @@ test("a late response cannot replace a newly opened game", async (t) => {
   await older;
   assert.equal(store.game?.id, "newer");
   assert.equal(store.status, "ready");
+});
+
+test("solo reload uses persisted game settings when local preferences are absent", async (t) => {
+  const store = prepareStore();
+  t.mock.method(gameApi, "get", async () => ({
+    ...gameDto(), mode: "solo" as const, revision: 0,
+    settings: { difficulty: "easy" as const, playMode: "timed" as const, feedbackMode: "check" as const, hints: true },
+  }));
+
+  await store.load("game-1");
+  assert.equal(store.playMode, "timed");
+  assert.equal(store.feedbackMode, "check");
+  assert.equal(store.showHints, true);
 });

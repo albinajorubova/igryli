@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloneBoard, soloSnapshotSchema } from "@sudoku/shared";
+import { cloneBoard, soloSnapshotSchema, type GameSettings } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import type { GameRecord } from "../src/modules/game/game.record";
 import { gameRepository } from "../src/modules/game/game.repository";
@@ -24,7 +24,10 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
     updatedAt: new Date("2026-11-18T12:00:00.000Z"),
   };
   let writes = 0;
-  t.mock.method(gameRepository, "create", async () => persisted);
+  t.mock.method(gameRepository, "create", async (_generated, settings: GameSettings) => {
+    persisted = { ...persisted, settings };
+    return persisted;
+  });
   t.mock.method(gameRepository, "findById", async (id) => id === persisted.id ? persisted : null);
   t.mock.method(gameRepository, "saveBoard", async (_id, board, isComplete) => {
     writes += 1;
@@ -34,9 +37,11 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
   const app = await buildApp();
   t.after(() => app.close());
 
-  const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "solo" } });
+  const settings = { difficulty: "easy", playMode: "timed", feedbackMode: "check", hints: true };
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: { mode: "solo", settings } });
   assert.equal(created.statusCode, 201);
   assert.equal(soloSnapshotSchema.safeParse(created.json()).success, true);
+  assert.deepEqual(created.json().settings, settings);
   assert.equal(Object.hasOwn(created.json(), "solution"), false);
 
   const edited = cloneBoard(PUZZLE);
@@ -45,6 +50,7 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
   assert.equal(save.statusCode, 200);
   const reloaded = await app.inject({ method: "GET", url: "/api/games/solo-flow" });
   assert.deepEqual(reloaded.json().board, edited);
+  assert.deepEqual(reloaded.json().settings, settings);
 
   const checked = await app.inject({ method: "POST", url: "/api/games/solo-flow/check", payload: { board: edited } });
   assert.equal(checked.statusCode, 200);

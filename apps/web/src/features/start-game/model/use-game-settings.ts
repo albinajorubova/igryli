@@ -1,15 +1,15 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import type { Difficulty } from "@sudoku/shared";
-import { gameModeLabel, useGameStore, type FeedbackMode, type PlayMode } from "@/entities/game";
+import { gameSettingsSchema, type Difficulty, type SessionMode } from "@sudoku/shared";
+import { playModeLabel, useGameStore, type FeedbackMode, type PlayMode } from "@/entities/game";
 
 const modes: { value: PlayMode; title: string; detail: string }[] = [
-  { value: "relaxed", title: gameModeLabel("relaxed"), detail: "Играйте без ограничений. Время просто показывает длительность партии." },
-  { value: "timed", title: gameModeLabel("timed"), detail: "Решите сетку до конца таймера. Лимит зависит от сложности." },
-  { value: "lives", title: gameModeLabel("lives"), detail: "Три ошибки — и игра останавливается. Неверные клетки видны сразу." },
+  { value: "relaxed", title: playModeLabel("relaxed"), detail: "Играйте без ограничений. Время просто показывает длительность партии." },
+  { value: "timed", title: playModeLabel("timed"), detail: "Решите сетку до конца таймера. Лимит зависит от сложности." },
+  { value: "lives", title: playModeLabel("lives"), detail: "Три ошибки — и игра останавливается. Неверные клетки видны сразу." },
 ];
 
-export function useGameSettings() {
+export function useGameSettings(sessionMode: SessionMode) {
   const router = useRouter();
   const store = useGameStore();
   const open = ref(false);
@@ -19,11 +19,12 @@ export function useGameSettings() {
   const feedback = ref<FeedbackMode>("off");
   const hints = ref(false);
   const error = ref("");
+  const submitting = ref(false);
   const dialog = ref<HTMLElement | null>(null);
   const trigger = ref<HTMLElement | null>(null);
 
   function close(): void {
-    if (store.status === "loading") return;
+    if (submitting.value) return;
     open.value = false;
     void nextTick(() => trigger.value?.focus());
   }
@@ -40,12 +41,27 @@ export function useGameSettings() {
 
   async function startGame(): Promise<void> {
     error.value = "";
+    submitting.value = true;
     try {
-      const id = await store.start(difficulty.value, mode.value, mode.value === "lives" ? "always" : feedback.value, hints.value);
+      const settings = gameSettingsSchema.parse({
+        difficulty: difficulty.value,
+        playMode: mode.value,
+        feedbackMode: mode.value === "lives" ? "always" : feedback.value,
+        hints: mode.value !== "lives" && feedback.value === "check" && hints.value,
+      });
+      if (sessionMode === "duo") {
+        const id = await store.startRoom(settings);
+        open.value = false;
+        await router.push({ name: "game", params: { id } });
+        return;
+      }
+      const id = await store.start(settings);
       open.value = false;
       await router.push({ name: "game", params: { id } });
     } catch {
-      error.value = "Не удалось создать игру. Проверьте, что API запущен.";
+      error.value = sessionMode === "duo" ? "Не удалось создать комнату. Попробуйте ещё раз." : "Не удалось создать игру. Проверьте, что API запущен.";
+    } finally {
+      submitting.value = false;
     }
   }
 
@@ -60,6 +76,6 @@ export function useGameSettings() {
   });
   onUnmounted(() => { document.body.style.overflow = ""; });
 
-  return { store, open, step, difficulty, mode, feedback, hints, error, dialog, trigger,
+  return { open, step, difficulty, mode, feedback, hints, error, submitting, dialog, trigger,
     modes, close, onDialogKeydown, startGame };
 }

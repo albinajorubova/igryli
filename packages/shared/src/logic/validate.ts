@@ -47,6 +47,11 @@ export function boardsEqual(a: Board, b: Board): boolean {
   return true;
 }
 
+/** Returns whether a filled player board matches the trusted solution. */
+export function isSolvedBoard(board: Board, solution: Board): boolean {
+  return isFilled(board) && boardsEqual(board, solution);
+}
+
 export function relatedTo(selected: Position, target: Position): boolean {
   if (selected.row === target.row && selected.col === target.col) {
     return false;

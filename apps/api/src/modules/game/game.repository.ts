@@ -1,27 +1,30 @@
-import { boardsEqual, cloneBoard, isFilled, playerSeatSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type PlayerSeat } from "@sudoku/shared";
+import { playerSeatSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type GameSettings, type PlayerSeat } from "@sudoku/shared";
 import { prisma } from "../../lib/prisma";
 import { parseGameRecord } from "./game.record";
+import { prepareMove } from "./move-rules";
 
 export const gameRepository = {
-  async create(input: { puzzle: Board; solution: Board; difficulty: Difficulty }) {
+  async create(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings) {
     const game = await prisma.game.create({
       data: {
         puzzle: input.puzzle,
         solution: input.solution,
         board: input.puzzle,
         difficulty: input.difficulty,
+        settings,
       },
     });
     return parseGameRecord(game);
   },
 
-  async createDuo(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, credentialHash: string, inviteTokenHash: string) {
+  async createDuo(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash: string, inviteTokenHash: string) {
     const game = await prisma.game.create({
       data: {
         puzzle: input.puzzle,
         solution: input.solution,
         board: input.puzzle,
         difficulty: input.difficulty,
+        settings,
         mode: "duo",
         inviteTokenHash,
         players: { create: { seat: 1, credentialHash } },
@@ -72,27 +75,23 @@ export const gameRepository = {
         const ack: CellMoveAck = {
           mutationId: previous.mutationId, revision: previous.revision,
           actorSeat: playerSeatSchema.parse(previous.actorSeat), row: previous.row, col: previous.col,
-          value: previous.value, isComplete: previous.isComplete,
+          value: previous.value, isComplete: previous.isComplete, remainingLives: previous.remainingLives,
         };
         return { kind: "accepted" as const, ack, committed: false };
       }
-      if (game.isComplete) return { kind: "complete" as const };
-      if (game.puzzle[command.row][command.col] !== 0) return { kind: "given" as const };
-      if (game.board[command.row][command.col] !== command.expectedValue) return { kind: "stale" as const };
-
-      const board = cloneBoard(game.board);
-      board[command.row][command.col] = command.value;
-      const isComplete = isFilled(board) && boardsEqual(board, game.solution);
+      const prepared = prepareMove(game, command, Date.now());
+      if (prepared.kind !== "accepted") return { kind: prepared.kind };
+      const { board, isComplete, remainingLives } = prepared;
       const revision = game.revision + 1;
-      await tx.game.update({ where: { id }, data: { board, revision, isComplete } });
+      await tx.game.update({ where: { id }, data: { board, revision, isComplete, remainingLives } });
       await tx.gameMove.create({ data: {
         gameId: id, mutationId: command.mutationId, actorSeat: seat,
         row: command.row, col: command.col, value: command.value,
-        expectedValue: command.expectedValue, revision, isComplete,
+        expectedValue: command.expectedValue, revision, isComplete, remainingLives,
       } });
       const ack: CellMoveAck = {
         mutationId: command.mutationId, revision, actorSeat: seat,
-        row: command.row, col: command.col, value: command.value, isComplete,
+        row: command.row, col: command.col, value: command.value, isComplete, remainingLives,
       };
       return { kind: "accepted" as const, ack, committed: true };
     });

@@ -14,7 +14,9 @@ function bearer(header?: string): string | undefined {
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
   app.post("/games", async (request, reply) => {
     const body = createGameRequestSchema.parse(request.body);
-    const game = await gameService.create(body.difficulty, body.mode);
+    const game = "settings" in body
+      ? await gameService.create(body.settings, body.mode)
+      : await gameService.create({ difficulty: body.difficulty }, body.mode);
     return reply.code(201).send(game);
   });
 

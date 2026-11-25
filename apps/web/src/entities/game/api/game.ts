@@ -1,13 +1,13 @@
-import type { Board, CellMoveAck, CellMoveCommand, CheckGameResult, Difficulty, DuoCreateResponse, GameDto, GameSnapshot, JoinGameResponse, SocketTicketResponse } from "@sudoku/shared";
+import type { Board, CellMoveAck, CellMoveCommand, CheckGameResult, DuoCreateResponse, GameDto, GameSettings, GameSnapshot, JoinGameResponse, SocketTicketResponse, SoloSnapshot } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
 
 export const gameApi = {
-  create(difficulty: Difficulty) {
-    return http.post<GameDto>("/api/games", { difficulty, mode: "solo" }).then((res) => res.data);
+  create(settings: GameSettings) {
+    return http.post<SoloSnapshot>("/api/games", { mode: "solo", settings }).then((res) => res.data);
   },
 
-  createDuo(difficulty: Difficulty) {
-    return http.post<DuoCreateResponse>("/api/games", { difficulty, mode: "duo" }).then((res) => res.data);
+  createDuo(settings: GameSettings) {
+    return http.post<DuoCreateResponse>("/api/games", { mode: "duo", settings }).then((res) => res.data);
   },
 
   get(id: string, credential?: string) {
@@ -39,7 +39,9 @@ export const gameApi = {
   },
 
   socketTicket(id: string, credential: string) {
-    return http.post<SocketTicketResponse>(`/api/games/${id}/socket-ticket`, {}, { headers: { Authorization: `Bearer ${credential}` } }).then((res) => res.data);
+    return http.post<SocketTicketResponse>(`/api/games/${id}/socket-ticket`, {}, {
+      headers: { Authorization: `Bearer ${credential}` }, timeout: 10000,
+    }).then((res) => res.data);
   },
 };
 

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cloneBoard, type RoomSnapshot } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { applyCommittedCell } from "../src/entities/game/model/room-revision";
+import { applyCommittedCell } from "@/entities/game/model/room-revision";
 
 const room: RoomSnapshot = {
   id: "room", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), difficulty: "easy",
   isComplete: false, createdAt: "2026-11-19T00:00:00.000Z", updatedAt: "2026-11-19T00:00:00.000Z",
   mode: "duo", revision: 0, selfSeat: 1, players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }],
+  settings: { difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false }, remainingLives: 3,
 };
 
 test("room revisions apply committed digits and clears in order without mutating a prior snapshot", () => {

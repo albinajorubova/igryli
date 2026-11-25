@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cloneBoard, findConflicts, type GameDto } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { cellView } from "../src/entities/game/model/cell-view";
-import { checkResultTone } from "../src/entities/game/model/check-result-message";
-import { difficultyLabel, gameModeLabel, gameTimeLabel } from "../src/entities/game/lib/presentation";
-import { gameKeyAction } from "../src/features/game-input/model/use-game-keyboard";
+import { cellView } from "@/entities/game/model/cell-view";
+import { checkResultTone } from "@/entities/game/model/check-result-message";
+import { difficultyLabel, playModeLabel, gameTimeLabel } from "@/entities/game/lib/presentation";
+import { gameKeyAction } from "@/features/game-input/model/use-game-keyboard";
 
 test("keyboard actions map digits, clearing, and arrows without changing the board", () => {
   assert.deepEqual(gameKeyAction("5"), { type: "value", value: 5 });
@@ -53,7 +53,7 @@ test("cell view derives selection, clues, conflict feedback, and box borders", (
 
 test("game labels, clock, and result tone are derived from typed values", () => {
   assert.equal(difficultyLabel("hard"), "Сложно");
-  assert.equal(gameModeLabel("lives"), "На жизни");
+  assert.equal(playModeLabel("lives"), "На жизни");
   assert.equal(gameTimeLabel("relaxed", 125, 30), "Время игры: 02:05");
   assert.equal(gameTimeLabel("timed", 125, 30), "Осталось: 00:30");
   const incomplete = { isComplete: false, isCorrect: false, hasConflicts: false, correctCells: [], incorrectCells: [] };

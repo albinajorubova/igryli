@@ -39,6 +39,8 @@ const solo = { ...game, mode: "solo", revision: 0 } as const;
 const room = {
   ...game,
   mode: "duo",
+  settings: { difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false },
+  remainingLives: 3,
   revision: 0,
   selfSeat: 1,
   players: [{ seat: 1, joinedAt }],
@@ -49,6 +51,7 @@ test("creation contracts default to solo and accept duo mode", () => {
   assert.equal(createGameRequestSchema.parse({ difficulty: "medium", mode: "duo" }).mode, "duo");
   assert.equal(createGameRequestSchema.safeParse({ difficulty: "easy", mode: "solo" }).success, true);
   assert.equal(createGameRequestSchema.safeParse({ difficulty: "easy", mode: "duo" }).success, true);
+  assert.equal(createGameRequestSchema.safeParse({ mode: "duo", settings: { difficulty: "easy", playMode: "timed" } }).success, true);
   assert.equal(createGameResponseSchema.safeParse(solo).success, true);
   assert.equal(createGameResponseSchema.safeParse({ snapshot: room, playerCredential: credential, inviteToken }).success, true);
   assert.equal(createGameResponseSchema.safeParse({ snapshot: room, playerCredential: credential }).success, false);
@@ -82,7 +85,8 @@ test("completion and resynchronization events carry only public room state", () 
   const changed = { type: "cell.changed", mutationId, revision: 1, actorSeat: 2, row: 0, col: 0, value: 5, isComplete: true };
   const completed = { type: "game.completed", revision: 1, actorSeat: 2, completedAt: joinedAt };
   const presence = { type: "player.presence", seat: 2, connected: true };
-  for (const event of [snapshot, changed, completed, presence]) {
+  const heartbeat = { type: "room.heartbeat" };
+  for (const event of [snapshot, changed, completed, presence, heartbeat]) {
     assert.equal(socketEventSchema.safeParse(event).success, true);
     assert.equal(socketEventSchema.safeParse({ ...event, solution: PUZZLE }).success, false);
   }

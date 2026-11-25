@@ -13,6 +13,7 @@ const room: RoomSnapshot = {
   id: "room-transport", puzzle: PUZZLE, board: PUZZLE, difficulty: "easy", isComplete: false,
   createdAt: "2026-11-19T00:00:00.000Z", updatedAt: "2026-11-19T00:00:00.000Z",
   mode: "duo", revision: 0, selfSeat: 1,
+  settings: { difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false }, remainingLives: 3,
   players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }, { seat: 2, joinedAt: "2026-11-19T00:00:00.000Z" }],
 };
 
@@ -128,4 +129,16 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
   }
   second.socket.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0]));
   assert.deepEqual(await first.next("friend left"), { type: "player.presence", seat: 2, connected: false });
+});
+
+test("an idle room sends heartbeat events without changing its revision", async (t) => {
+  const app = Fastify({ logger: false });
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...room, selfSeat: seat }), 30);
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const client = await connect(Number(new URL(address).port), issueSocketTicket(room.id, 1).ticket);
+  t.after(async () => { client.socket.destroy(); await app.close(); });
+  assert.equal(await client.header(), 101);
+  assert.equal((await client.next()).type, "room.snapshot");
+  assert.equal((await client.next()).type, "player.presence");
+  assert.deepEqual(await client.next("idle heartbeat"), { type: "room.heartbeat" });
 });

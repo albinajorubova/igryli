@@ -1,5 +1,6 @@
 import { type Board, type Digit } from "../types";
 import { cloneBoard, findEmpty, shuffledDigits } from "./board";
+import { hasConflicts } from "./conflicts";
 import { canPlace } from "./validate";
 
 export function solveBoard(board: Board, randomize = false): Board | null {
@@ -8,6 +9,11 @@ export function solveBoard(board: Board, randomize = false): Board | null {
 }
 
 export function fill(board: Board, randomize = false): boolean {
+  if (hasConflicts(board)) return false;
+  return fillValidBoard(board, randomize);
+}
+
+function fillValidBoard(board: Board, randomize: boolean): boolean {
   const empty = findEmpty(board);
   if (!empty) {
     return true;
@@ -20,7 +26,7 @@ export function fill(board: Board, randomize = false): boolean {
       continue;
     }
     board[empty.row][empty.col] = digit;
-    if (fill(board, randomize)) {
+    if (fillValidBoard(board, randomize)) {
       return true;
     }
     board[empty.row][empty.col] = 0;
@@ -30,6 +36,7 @@ export function fill(board: Board, randomize = false): boolean {
 }
 
 export function countSolutions(board: Board, limit = 2): number {
+  if (hasConflicts(board)) return 0;
   let count = 0;
 
   const search = (): boolean => {

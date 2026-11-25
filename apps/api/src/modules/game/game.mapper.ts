@@ -1,4 +1,4 @@
-import { playerSeatSchema, type GameDto, type RoomSnapshot, type PlayerSeat, type SoloSnapshot } from "@sudoku/shared";
+import { gameSettingsSchema, playerSeatSchema, type GameDto, type RoomSnapshot, type PlayerSeat, type SoloSnapshot } from "@sudoku/shared";
 import type { GameRecord } from "./game.record";
 
 export function toGameDto(game: GameRecord): GameDto {
@@ -14,7 +14,8 @@ export function toGameDto(game: GameRecord): GameDto {
 }
 
 export function toSoloSnapshot(game: GameRecord): SoloSnapshot {
-  return { ...toGameDto(game), mode: "solo", revision: game.revision };
+  return { ...toGameDto(game), mode: "solo", revision: game.revision,
+    ...(game.settings ? { settings: game.settings } : {}) };
 }
 
 export function toRoomSnapshot(
@@ -25,6 +26,8 @@ export function toRoomSnapshot(
   return {
     ...toGameDto(game),
     mode: "duo",
+    settings: game.settings ?? gameSettingsSchema.parse({ difficulty: game.difficulty }),
+    remainingLives: game.remainingLives,
     revision: game.revision,
     selfSeat,
     players: players.map((player) => ({ seat: playerSeatSchema.parse(player.seat), joinedAt: player.joinedAt.toISOString() })),

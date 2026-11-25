@@ -1,5 +1,5 @@
 import type { Game } from "@prisma/client";
-import { boardSchema, difficultySchema, gameModeSchema, gameRevisionSchema } from "@sudoku/shared";
+import { boardSchema, difficultySchema, sessionModeSchema, gameRevisionSchema, gameSettingsSchema, MAX_LIVES } from "@sudoku/shared";
 import { z } from "zod";
 
 const gameRecordSchema = z.object({
@@ -8,7 +8,9 @@ const gameRecordSchema = z.object({
   board: boardSchema,
   solution: boardSchema,
   difficulty: difficultySchema,
-  mode: gameModeSchema.default("solo"),
+  settings: gameSettingsSchema.nullable().default(null),
+  remainingLives: z.number().int().min(0).max(MAX_LIVES).default(MAX_LIVES),
+  mode: sessionModeSchema.default("solo"),
   revision: gameRevisionSchema.default(0),
   inviteTokenHash: z.string().nullable().default(null),
   inviteRedeemedAt: z.date().nullable().default(null),

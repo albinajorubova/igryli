@@ -77,6 +77,21 @@ test("check recognizes a solved board and persists completion", async (t) => {
   assert.equal(savedComplete, true);
 });
 
+test("room check reads the stored board without writing an older snapshot", async (t) => {
+  t.mock.method(gameRepository, "findById", async () => ({
+    ...persistedGame(), mode: "duo", board: cloneBoard(SOLUTION), revision: 7,
+  }));
+  t.mock.method(gameRepository, "findPlayer", async () => ({ seat: 1 }));
+  let writes = 0;
+  t.mock.method(gameRepository, "saveBoard", async () => {
+    writes += 1;
+    return persistedGame();
+  });
+  const result = await gameService.check("game-1", undefined, "credential");
+  assert.equal(result.isCorrect, true);
+  assert.equal(writes, 0);
+});
+
 test("game response contains the public board but no solution", async (t) => {
   t.mock.method(gameRepository, "findById", async () => persistedGame());
   const app = await buildApp();

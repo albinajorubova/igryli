@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { cellValueSchema, positionSchema } from "./board";
 import { difficultySchema, gameDtoSchema } from "./game";
-
-export const gameModeSchema = z.enum(["solo", "duo"]);
-export type GameMode = z.infer<typeof gameModeSchema>;
+import { sessionModeSchema } from "./session";
+import { gameSettingsSchema, MAX_LIVES } from "./game-settings";
 
 export const gameRevisionSchema = z.number().int().nonnegative();
 export type GameRevision = z.infer<typeof gameRevisionSchema>;
@@ -23,11 +22,14 @@ export const privateTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const soloSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("solo"),
   revision: gameRevisionSchema,
+  settings: gameSettingsSchema.optional(),
 }).strict();
 export type SoloSnapshot = z.infer<typeof soloSnapshotSchema>;
 
 export const roomSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("duo"),
+  settings: gameSettingsSchema,
+  remainingLives: z.number().int().min(0).max(MAX_LIVES),
   revision: gameRevisionSchema,
   selfSeat: playerSeatSchema,
   players: z.array(roomPlayerSchema).min(1).max(2).refine((players) =>
@@ -40,10 +42,14 @@ export const gameSnapshotSchema = z.union([soloSnapshotSchema, roomSnapshotSchem
 export type GameSnapshot = z.infer<typeof gameSnapshotSchema>;
 
 /** Target POST /api/games body; omission of mode preserves existing solo callers. */
-export const createGameRequestSchema = z.object({
+const legacyCreateGameRequestSchema = z.object({
   difficulty: difficultySchema,
-  mode: gameModeSchema.default("solo"),
+  mode: sessionModeSchema.default("solo"),
 }).strict();
+export const createGameRequestSchema = z.union([
+  z.object({ mode: sessionModeSchema, settings: gameSettingsSchema }).strict(),
+  legacyCreateGameRequestSchema,
+]);
 export type CreateGameRequest = z.input<typeof createGameRequestSchema>;
 
 export const duoCreateResponseSchema = z.object({
@@ -81,6 +87,7 @@ export const cellMoveAckSchema = z.object({
   col: positionSchema.shape.col,
   value: cellValueSchema,
   isComplete: z.boolean(),
+  remainingLives: z.number().int().min(0).max(MAX_LIVES).optional(),
 }).strict();
 export type CellMoveAck = z.infer<typeof cellMoveAckSchema>;
 
@@ -130,22 +137,16 @@ export const socketTicketResponseSchema = z.object({
 }).strict();
 export type SocketTicketResponse = z.infer<typeof socketTicketResponseSchema>;
 
+export const cellChangedEventSchema = cellMoveAckSchema.extend({ type: z.literal("cell.changed") }).strict();
+
 export const socketEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("room.heartbeat") }).strict(),
   z.object({
     type: z.literal("room.snapshot"),
     snapshot: roomSnapshotSchema,
     connectedSeats: z.array(playerSeatSchema).max(2),
   }).strict(),
-  z.object({
-    type: z.literal("cell.changed"),
-    revision: gameRevisionSchema.positive(),
-    mutationId: cellMoveCommandSchema.shape.mutationId,
-    actorSeat: playerSeatSchema,
-    row: positionSchema.shape.row,
-    col: positionSchema.shape.col,
-    value: cellValueSchema,
-    isComplete: z.boolean(),
-  }).strict(),
+  cellChangedEventSchema,
   z.object({
     type: z.literal("game.completed"),
     revision: gameRevisionSchema.positive(),

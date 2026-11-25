@@ -1,6 +1,8 @@
-export type FeedbackMode = "off" | "always" | "check";
-export type PlayMode = "relaxed" | "timed" | "lives";
-export const MAX_LIVES = 3;
+import { feedbackModeSchema, playModeSchema, MAX_LIVES } from "@sudoku/shared";
+import type { FeedbackMode, PlayMode } from "@sudoku/shared";
+
+export type { FeedbackMode, PlayMode } from "@sudoku/shared";
+export { MAX_LIVES } from "@sudoku/shared";
 
 export type PlaySettings = {
   mode: PlayMode;
@@ -16,8 +18,8 @@ export function readPlaySettings(id: string, createdAt: string): PlaySettings {
     const raw: unknown = JSON.parse(localStorage.getItem(`sudoku-play-${id}`) ?? "null");
     if (raw && typeof raw === "object") {
       const value = raw as Partial<PlaySettings>;
-      if (["relaxed", "timed", "lives"].includes(String(value.mode)) &&
-        ["off", "always", "check"].includes(String(value.feedback)) &&
+      if (playModeSchema.safeParse(value.mode).success &&
+        feedbackModeSchema.safeParse(value.feedback).success &&
         typeof value.hints === "boolean" && Number.isFinite(value.startedAt) &&
         (value.finishedAt === null || Number.isFinite(value.finishedAt))) return value as PlaySettings;
     }

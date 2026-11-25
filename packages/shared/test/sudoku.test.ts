@@ -5,7 +5,10 @@ import {
   boardsEqual,
   cloneBoard,
   countSolutions,
+  evaluateBoard,
+  fill,
   findConflicts,
+  gameSettingsSchema,
   generatePuzzle,
   hasConflicts,
   isFilled,
@@ -23,6 +26,15 @@ test("board contract rejects malformed dimensions and values", () => {
   const outOfRange: number[][] = cloneBoard(SOLUTION);
   outOfRange[0][0] = 10;
   assert.equal(boardSchema.safeParse(outOfRange).success, false);
+});
+
+test("game settings default to relaxed solo options and reject incompatible combinations", () => {
+  assert.deepEqual(gameSettingsSchema.parse({ difficulty: "easy" }), {
+    difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false,
+  });
+  assert.equal(gameSettingsSchema.safeParse({ playMode: "lives", feedbackMode: "always" }).success, true);
+  assert.equal(gameSettingsSchema.safeParse({ playMode: "lives", feedbackMode: "off" }).success, false);
+  assert.equal(gameSettingsSchema.safeParse({ feedbackMode: "off", hints: true }).success, false);
 });
 
 test("given cells are recognized and cloning keeps the puzzle unchanged", () => {
@@ -67,6 +79,19 @@ test("completion requires all cells and a valid solution", () => {
   assert.equal(boardsEqual(invalidFullBoard, SOLUTION), false);
 });
 
+test("board evaluation separates correct and incorrect entries without changing the board", () => {
+  const board = cloneBoard(PUZZLE);
+  board[0][0] = 5;
+  board[0][1] = 5;
+  const result = evaluateBoard(PUZZLE, board, SOLUTION);
+  assert.equal(result.isComplete, false);
+  assert.equal(result.isCorrect, false);
+  assert.equal(result.hasConflicts, true);
+  assert.deepEqual(result.correctCells, [{ row: 0, col: 0 }]);
+  assert.deepEqual(result.incorrectCells, [{ row: 0, col: 1 }]);
+  assert.equal(PUZZLE[0][0], 0);
+});
+
 test("solver returns the unique solution without mutating its input", () => {
   const input = cloneBoard(PUZZLE);
   assert.deepEqual(solveBoard(input), SOLUTION);
@@ -93,9 +118,15 @@ test("generated clues form a valid puzzle with exactly one solution", () => {
   assert.equal(countSolutions(cloneBoard(generated.puzzle), 2), 1);
 });
 
-test("solver rejects a filled board with duplicate digits", { skip: "Baseline defect: current solver accepts any filled board" }, () => {
+test("solver rejects filled and partial boards with duplicate digits", () => {
   const invalid = cloneBoard(SOLUTION);
   invalid[0][0] = invalid[0][1];
   assert.equal(solveBoard(invalid), null);
+  assert.equal(fill(invalid), false);
   assert.equal(countSolutions(invalid, 2), 0);
+
+  const partial = cloneBoard(PUZZLE);
+  partial[0][0] = partial[0][2];
+  assert.equal(solveBoard(partial), null);
+  assert.equal(countSolutions(partial, 2), 0);
 });

@@ -1,14 +1,13 @@
 import {
-  boardsEqual,
   generatePuzzle,
-  hasConflicts,
+  evaluateBoard,
   findChangedGiven,
-  isFilled,
+  isSolvedBoard,
+  gameSettingsSchema,
   type Board,
   type CheckGameResult,
-  type Difficulty,
-  type Position,
-  type GameMode,
+  type GameSettingsInput,
+  type SessionMode,
   type PlayerSeat,
   type CellMoveCommand,
 } from "@sudoku/shared";
@@ -49,15 +48,16 @@ export const gameService = {
     return snapshot(game, seat);
   },
 
-  async create(difficulty: Difficulty, mode: GameMode = "solo") {
-    const generated = generatePuzzle(difficulty);
+  async create(input: GameSettingsInput, mode: SessionMode = "solo") {
+    const settings = gameSettingsSchema.parse(input);
+    const generated = generatePuzzle(settings.difficulty);
     if (mode === "duo") {
       const playerCredential = newToken();
       const inviteToken = newToken();
-      const game = await gameRepository.createDuo(generated, tokenHash(playerCredential), tokenHash(inviteToken));
+      const game = await gameRepository.createDuo(generated, settings, tokenHash(playerCredential), tokenHash(inviteToken));
       return { snapshot: await snapshot(game, 1), playerCredential, inviteToken };
     }
-    const game = await gameRepository.create(generated);
+    const game = await gameRepository.create(generated, settings);
     return toSoloSnapshot(game);
   },
 
@@ -102,6 +102,8 @@ export const gameService = {
       case "missing": throw notFound("Game");
       case "reused": throw gameError(409, "mutation_id_reused", "Mutation ID was already used");
       case "complete": throw gameError(409, "game_complete", "Game is complete");
+      case "expired": throw gameError(409, "game_complete", "Room timer expired");
+      case "no_lives": throw gameError(409, "game_complete", "Room has no lives left");
       case "given": throw gameError(422, "immutable_given", "Given cells cannot be changed");
       case "stale": {
         const latest = await gameRepository.findById(id);
@@ -130,7 +132,7 @@ export const gameService = {
 
     assertMatchesPuzzle(game.puzzle, board);
 
-    const isComplete = isFilled(board) && boardsEqual(board, game.solution);
+    const isComplete = isSolvedBoard(board, game.solution);
     const updated = await gameRepository.saveBoard(id, board, isComplete);
     return toSoloSnapshot(updated);
   },
@@ -150,31 +152,13 @@ export const gameService = {
     }
     assertMatchesPuzzle(game.puzzle, board);
 
-    const conflicts = hasConflicts(board);
-    const complete = isFilled(board);
-    const correct = complete && boardsEqual(board, game.solution);
-    const correctCells: Position[] = [];
-    const incorrectCells: Position[] = [];
-    const solution = game.solution;
-    const puzzle = game.puzzle;
-    for (let row = 0; row < board.length; row += 1) {
-      for (let col = 0; col < board[row].length; col += 1) {
-        if (puzzle[row][col] !== 0 || board[row][col] === 0) continue;
-        (board[row][col] === solution[row][col] ? correctCells : incorrectCells).push({ row, col });
-      }
-    }
+    const result = evaluateBoard(game.puzzle, board, game.solution);
 
-    if (correct && !game.isComplete) {
+    if (result.isCorrect && !game.isComplete && game.mode === "solo") {
       await gameRepository.saveBoard(id, board, true);
     }
 
-    return {
-      isComplete: complete,
-      isCorrect: correct,
-      hasConflicts: conflicts,
-      correctCells,
-      incorrectCells,
-    };
+    return result;
   },
 };
 

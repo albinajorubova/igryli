@@ -1,68 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPinia, setActivePinia } from "pinia";
-import { cloneBoard, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
-import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { gameApi } from "../src/entities/game/api/game";
-import { useGameStore } from "../src/entities/game/model/store";
-
-const credential = "a".repeat(43);
-const room: RoomSnapshot = {
-  id: "live-room", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), difficulty: "easy",
-  isComplete: false, createdAt: "2026-11-19T00:00:00.000Z", updatedAt: "2026-11-19T00:00:00.000Z",
-  mode: "duo", revision: 0, selfSeat: 1,
-  players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }, { seat: 2, joinedAt: "2026-11-19T00:00:00.000Z" }],
-};
-
-class FakeSocket {
-  static instances: FakeSocket[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((message: { data: string }) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-
-  constructor(readonly url: string, readonly protocols: string[]) {
-    FakeSocket.instances.push(this);
-  }
-
-  emit(event: SocketEvent): void {
-    this.onmessage?.({ data: JSON.stringify(event) });
-  }
-
-  close(): void { this.onclose?.(); }
-}
+import { cloneBoard, type CellMoveCommand, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
+import { gameApi } from "@/entities/game/api/game";
+import { RoomLive, type RoomConnectionState } from "@/entities/game/model/room-live";
+import { createRoomStore, credential, deferred, FakeSocket, mockRoomApi, nextTurn, room,
+  setupRoomBrowser, ticket } from "./support/room-live";
 
 test("room edits wait for a snapshot, apply remote moves and resync on a revision gap", async (t) => {
-  FakeSocket.instances = [];
-  const values = new Map([["sudoku-room-player:live-room", credential]]);
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
-  } });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    location: { hash: "", href: "http://localhost:5173/game/live-room" },
-  } });
-  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeSocket });
-  t.after(() => {
-    delete (globalThis as { window?: unknown }).window;
-    delete (globalThis as { WebSocket?: unknown }).WebSocket;
-  });
+  setupRoomBrowser(t);
   let persisted = room;
   let reads = 0;
-  t.mock.method(gameApi, "get", async () => { reads += 1; return persisted; });
-  t.mock.method(gameApi, "socketTicket", async () => ({ ticket: "b".repeat(43), expiresAt: room.createdAt }));
-  t.mock.method(gameApi, "move", async (_id, command) => {
+  mockRoomApi(t, async () => { reads += 1; return persisted; });
+  t.mock.method(gameApi, "move", async (_id: string, command: CellMoveCommand) => {
     assert.equal(command.expectedValue, 0);
     return { ...command, actorSeat: 1 as const, revision: 1, isComplete: false };
   });
-  setActivePinia(createPinia());
-  const store = useGameStore();
+  const store = createRoomStore(t);
   await store.load(room.id);
   assert.equal(store.canEdit, false);
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await nextTurn();
   const socket = FakeSocket.instances[0];
   assert.ok(socket);
-  assert.deepEqual(socket.protocols, ["sudoku.v1", `ticket.${"b".repeat(43)}`]);
+  assert.deepEqual(socket.protocols, ["sudoku.v1", `ticket.${ticket}`]);
   socket.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1, 2] });
   assert.equal(store.canEdit, true);
   store.select({ row: 0, col: 0 });
@@ -74,11 +33,11 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   assert.equal(store.room?.board[0][0], 0);
   const board = cloneBoard(room.board);
   board[0][1] = 4;
-  persisted = { ...room, board, revision: 3 };
+  persisted = { ...room, board, revision: 4 };
   socket.emit({ type: "cell.changed", mutationId: "4fb8bf78-cdc1-40c6-a887-9686eb3203bb", revision: 4,
     actorSeat: 2, row: 0, col: 1, value: 3, isComplete: false });
   assert.equal(store.canEdit, false);
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await nextTurn();
   assert.equal(reads, 2);
   assert.equal(store.room?.board[0][1], 4);
   socket.close();
@@ -91,4 +50,236 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   assert.equal(store.room?.board[0][1], 4);
   store.stopRoomLive();
   assert.equal(store.canEdit, false);
+});
+
+test("a second revision gap during a delayed snapshot keeps editing disabled", async (t) => {
+  setupRoomBrowser(t);
+  const delayed = deferred<RoomSnapshot>();
+  let reads = 0;
+  mockRoomApi(t, async () => ++reads === 1 ? room : delayed.promise);
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  const socket = FakeSocket.instances[0];
+  socket.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1, 2] });
+  const event = (revision: number): SocketEvent => ({ type: "cell.changed", mutationId: crypto.randomUUID(),
+    revision, actorSeat: 2, row: 0, col: 0, value: 5, isComplete: false });
+  socket.emit(event(3));
+  socket.emit(event(5));
+  delayed.resolve({ ...room, revision: 3 });
+  await nextTurn();
+  assert.equal(store.canEdit, false);
+  assert.notEqual(store.roomConnection, "ready");
+  await new Promise<void>((resolve) => setTimeout(resolve, 1100));
+  const reconnected = FakeSocket.instances[1];
+  assert.ok(reconnected);
+  reconnected.emit({ type: "room.snapshot", snapshot: { ...room, revision: 5 }, connectedSeats: [1, 2] });
+  assert.equal(store.room?.revision, 5);
+  assert.equal(store.canEdit, true);
+  store.stopRoomLive();
+});
+
+test("lost move response retries the identical mutation and keeps one committed revision", async (t) => {
+  setupRoomBrowser(t);
+  mockRoomApi(t);
+  const commands: string[] = [];
+  t.mock.method(gameApi, "move", async (_id: string, command: CellMoveCommand) => {
+    commands.push(command.mutationId);
+    if (commands.length === 1) throw new Error("response lost");
+    return { ...command, actorSeat: 1 as const, revision: 1, isComplete: false };
+  });
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  FakeSocket.instances[0].emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1, 2] });
+  store.select({ row: 0, col: 0 });
+  await store.setValue(5);
+  assert.equal(commands.length, 2);
+  assert.equal(commands[0], commands[1]);
+  assert.equal(store.room?.revision, 1);
+  assert.equal(store.room?.board[0][0], 5);
+  assert.equal(store.messageTone, "info");
+  store.stopRoomLive();
+});
+
+test("late room check is ignored after another move or session change", async (t) => {
+  setupRoomBrowser(t);
+  type Result = { isCorrect: boolean; isComplete: boolean; hasConflicts: boolean; correctCells: []; incorrectCells: [] };
+  const firstCheck = deferred<Result>();
+  const secondCheck = deferred<Result>();
+  const checks = [firstCheck, secondCheck];
+  mockRoomApi(t);
+  t.mock.method(gameApi, "checkRoom", async () => checks.shift()!.promise);
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  const socket = FakeSocket.instances.at(-1)!;
+  socket.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1, 2] });
+  const first = store.check();
+  socket.emit({ type: "cell.changed", mutationId: crypto.randomUUID(), revision: 1,
+    actorSeat: 2, row: 0, col: 0, value: 5, isComplete: false });
+  firstCheck.resolve({ isCorrect: true, isComplete: true, hasConflicts: false, correctCells: [], incorrectCells: [] });
+  await first;
+  assert.notEqual(store.messageTone, "success");
+  const second = store.check();
+  await store.load(room.id);
+  secondCheck.resolve({ isCorrect: true, isComplete: true, hasConflicts: false, correctCells: [], incorrectCells: [] });
+  await second;
+  assert.equal(store.checking, false);
+  assert.equal(store.message, "");
+  store.stopRoomLive();
+});
+
+test("solo hints and lives do not carry into a room or the next solo game", async (t) => {
+  setupRoomBrowser(t, [
+    ["sudoku-play-solo-one", JSON.stringify({ mode: "lives", feedback: "always", hints: true,
+      startedAt: Date.now(), finishedAt: null })],
+    ["sudoku-lives-solo-one", "1"],
+  ]);
+  mockRoomApi(t, async (id: string) => id === room.id ? room : {
+    id, puzzle: room.puzzle, board: room.board, difficulty: room.difficulty,
+    isComplete: room.isComplete, createdAt: room.createdAt, updatedAt: room.updatedAt,
+    mode: "solo" as const, revision: 0,
+  });
+  t.mock.method(gameApi, "check", async () => ({ isCorrect: false, isComplete: false, hasConflicts: false,
+    correctCells: [], incorrectCells: [{ row: 0, col: 0 }] }));
+  const store = createRoomStore(t);
+  await store.load("solo-one");
+  await nextTurn();
+  assert.equal(store.playMode, "lives");
+  assert.equal(store.lives, 1);
+  assert.equal(store.cells[0][0].incorrect, true);
+  await store.load(room.id);
+  assert.equal(store.playMode, "relaxed");
+  assert.equal(store.showHints, false);
+  assert.equal(store.lives, 3);
+  assert.equal(store.cells[0][0].incorrect, false);
+  await store.load("solo-two");
+  assert.equal(store.playMode, "relaxed");
+  assert.equal(store.cells[0][0].incorrect, false);
+});
+
+test("duo lives and feedback come from the room snapshot and committed moves", async (t) => {
+  setupRoomBrowser(t);
+  const liveRoom = { ...room, settings: { difficulty: "easy" as const, playMode: "lives" as const,
+    feedbackMode: "always" as const, hints: false }, remainingLives: 2 };
+  mockRoomApi(t, async () => liveRoom);
+  t.mock.method(gameApi, "checkRoom", async () => ({ isCorrect: false, isComplete: false, hasConflicts: false,
+    correctCells: [], incorrectCells: [{ row: 0, col: 0 }] }));
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  assert.equal(store.playMode, "lives");
+  assert.equal(store.lives, 2);
+  assert.equal(store.cells[0][0].incorrect, true);
+  const socket = FakeSocket.instances[0];
+  socket.emit({ type: "room.snapshot", snapshot: liveRoom, connectedSeats: [1, 2] });
+  socket.emit({ type: "cell.changed", mutationId: crypto.randomUUID(), revision: 1,
+    actorSeat: 2, row: 0, col: 0, value: 5, isComplete: false, remainingLives: 1 });
+  assert.equal(store.lives, 1);
+  socket.emit({ type: "cell.changed", mutationId: crypto.randomUUID(), revision: 2,
+    actorSeat: 2, row: 0, col: 1, value: 4, isComplete: false, remainingLives: 0 });
+  assert.equal(store.lives, 0);
+  assert.equal(store.canEdit, false);
+});
+
+test("permanent ticket failures stop reconnecting and explain recovery", async (t) => {
+  setupRoomBrowser(t);
+  for (const [status, expected] of [[401, "unauthorized"], [404, "missing"]] as const) {
+    FakeSocket.instances = [];
+    const get = t.mock.method(gameApi, "get", async () => room);
+    let tickets = 0;
+    const ticket = t.mock.method(gameApi, "socketTicket", async () => {
+      tickets += 1;
+      throw Object.assign(new Error("permanent failure"), { isAxiosError: true, response: { status } });
+    });
+    const store = createRoomStore(t);
+    await store.load(room.id);
+    await nextTurn();
+    assert.equal(store.roomConnection, expected);
+    assert.equal(store.canEdit, false);
+    assert.equal(store.messageTone, "error");
+    assert.match(store.message, status === 401 ? /ссылку-приглашение/ : /новую игру/);
+    await new Promise<void>((resolve) => setTimeout(resolve, 1100));
+    assert.equal(tickets, 1);
+    assert.equal(FakeSocket.instances.length, 0);
+    store.stopRoomLive();
+    get.mock.restore();
+    ticket.mock.restore();
+  }
+});
+
+test("a silent open socket is replaced and editing waits for another snapshot", async (t) => {
+  setupRoomBrowser(t);
+  let tickets = 0;
+  t.mock.method(gameApi, "socketTicket", async () => {
+    tickets += 1;
+    return { ticket, expiresAt: room.createdAt };
+  });
+  const states: RoomConnectionState[] = [];
+  const live = new RoomLive(room.id, credential, (state) => states.push(state), () => {}, {
+    retryMs: 10, snapshotMs: 100, watchdogMs: 20,
+  });
+  t.after(() => live.stop());
+  live.start();
+  await nextTurn();
+  const first = FakeSocket.instances[0];
+  assert.ok(first);
+  first.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1] });
+  assert.equal(states.at(-1), "ready");
+  await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  assert.equal(tickets, 2);
+  assert.equal(FakeSocket.instances.length, 2);
+  assert.notEqual(states.at(-1), "ready");
+  FakeSocket.instances[1].emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1] });
+  assert.equal(states.at(-1), "ready");
+});
+
+test("heartbeats keep an idle room socket connected without new tickets", async (t) => {
+  setupRoomBrowser(t);
+  let tickets = 0;
+  t.mock.method(gameApi, "socketTicket", async () => {
+    tickets += 1;
+    return { ticket, expiresAt: room.createdAt };
+  });
+  const states: RoomConnectionState[] = [];
+  const live = new RoomLive(room.id, credential, (state) => states.push(state), () => {}, {
+    retryMs: 10, snapshotMs: 100, watchdogMs: 100,
+  });
+  t.after(() => live.stop());
+  live.start();
+  await nextTurn();
+  const socket = FakeSocket.instances[0];
+  socket.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1] });
+  for (let index = 0; index < 6; index += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    socket.emit({ type: "room.heartbeat" });
+  }
+  assert.equal(states.at(-1), "ready");
+  assert.equal(tickets, 1);
+  assert.equal(FakeSocket.instances.length, 1);
+});
+
+test("temporary ticket failure and missing first snapshot both retry", async (t) => {
+  setupRoomBrowser(t);
+  let attempts = 0;
+  t.mock.method(gameApi, "socketTicket", async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("temporary outage");
+    return { ticket, expiresAt: room.createdAt };
+  });
+  const states: RoomConnectionState[] = [];
+  const live = new RoomLive(room.id, credential, (state) => states.push(state), () => {}, {
+    retryMs: 10, snapshotMs: 25, watchdogMs: 100,
+  });
+  t.after(() => live.stop());
+  live.start();
+  await new Promise<void>((resolve) => setTimeout(resolve, 15));
+  assert.equal(attempts, 2);
+  assert.equal(FakeSocket.instances.length, 1);
+  assert.notEqual(states.at(-1), "ready");
+  await new Promise<void>((resolve) => setTimeout(resolve, 40));
+  assert.equal(FakeSocket.instances.length, 2);
+  FakeSocket.instances[1].emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1] });
+  assert.equal(states.at(-1), "ready");
 });

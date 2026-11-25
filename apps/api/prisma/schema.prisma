@@ -13,6 +13,8 @@ model Game {
   solution    Json
   board       Json
   difficulty  String
+  settings    Json?
+  remainingLives Int @default(3)
   mode        String    @default("solo")
   revision    Int       @default(0)
   inviteTokenHash String? @unique
@@ -46,6 +48,7 @@ model GameMove {
   expectedValue Int
   revision      Int
   isComplete    Boolean
+  remainingLives Int @default(3)
   createdAt     DateTime @default(now())
   game          Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
 

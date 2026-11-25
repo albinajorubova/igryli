@@ -82,8 +82,12 @@ function readFrames(peer: Peer, chunk: Buffer): void {
 }
 
 /** Installs the single-instance room stream on Fastify's HTTP server. */
-export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot: (id: string, seat: PlayerSeat) => Promise<RoomSnapshot>): void {
+export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot: (id: string, seat: PlayerSeat) => Promise<RoomSnapshot>, heartbeatMs = 10_000): void {
   const peers = new Set<Peer>();
+  const heartbeat = setInterval(() => {
+    for (const peer of peers) if (peer.ready) send(peer, { type: "room.heartbeat" });
+  }, heartbeatMs);
+  heartbeat.unref();
   const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
     const match = /^\/api\/games\/([^/?]+)\/live$/.exec(request.url ?? "");
     if (!match) return reject(socket, 404, "Not Found");
@@ -133,6 +137,7 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
   };
   app.server.on("upgrade", upgrade);
   app.addHook("preClose", async () => {
+    clearInterval(heartbeat);
     app.server.off("upgrade", upgrade);
     for (const peer of peers) peer.socket.destroy();
   });

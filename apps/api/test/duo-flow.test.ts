@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
+import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema, timeLimitSeconds } from "@sudoku/shared";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -233,4 +233,54 @@ test("a final cell move persists completion for both seats and remains idempoten
     assert.equal(snapshot.revision, 1);
     assert.deepEqual(snapshot.board, solution);
   }
+});
+
+test("duo settings persist and shared lives survive reload and move retries", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
+  const app = await buildApp();
+  const settings = { difficulty: "easy", playMode: "lives", feedbackMode: "always", hints: false };
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: { mode: "duo", settings } });
+  assert.equal(created.statusCode, 201);
+  const creator = duoCreateResponseSchema.parse(created.json());
+  const id = creator.snapshot.id;
+  t.after(async () => { await prisma.game.delete({ where: { id } }); await app.close(); await prisma.$disconnect(); });
+  assert.deepEqual(creator.snapshot.settings, settings);
+  const stored = await prisma.game.findUniqueOrThrow({ where: { id } });
+  const solution = boardSchema.parse(stored.solution);
+  const empty = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
+    value === 0 ? [{ row: rowIndex, col: colIndex }] : [],
+  ));
+  const headers = { authorization: `Bearer ${creator.playerCredential}` };
+  for (const [index, cell] of empty.slice(0, 3).entries()) {
+    const correct = solution[cell.row][cell.col];
+    const command = { ...cell, value: correct === 1 ? 2 : 1, expectedValue: 0, mutationId: randomUUID() };
+    const move = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
+    assert.equal(move.statusCode, 200);
+    assert.equal(cellMoveAckSchema.parse(move.json()).remainingLives, 2 - index);
+    const retry = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
+    assert.deepEqual(retry.json(), move.json());
+  }
+  const loaded = await app.inject({ method: "GET", url: `/api/games/${id}`, headers });
+  assert.equal(roomSnapshotSchema.parse(loaded.json()).remainingLives, 0);
+  const blocked = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers,
+    payload: { ...empty[3], value: 1, expectedValue: 0, mutationId: randomUUID() } });
+  assert.equal(blocked.statusCode, 409);
+});
+
+test("timed duo rejects a move after the shared deadline", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
+  const app = await buildApp();
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: {
+    mode: "duo", settings: { difficulty: "easy", playMode: "timed", feedbackMode: "off", hints: false },
+  } });
+  const creator = duoCreateResponseSchema.parse(created.json());
+  const id = creator.snapshot.id;
+  t.after(async () => { await prisma.game.delete({ where: { id } }); await app.close(); await prisma.$disconnect(); });
+  await prisma.game.update({ where: { id }, data: { createdAt: new Date(Date.now() - (timeLimitSeconds("easy") + 1) * 1000) } });
+  const cell = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
+    value === 0 ? [{ row: rowIndex, col: colIndex }] : [],
+  ))[0];
+  const move = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`,
+    headers: { authorization: `Bearer ${creator.playerCredential}` },
+    payload: { ...cell, value: 1, expectedValue: 0, mutationId: randomUUID() } });
+  assert.equal(move.statusCode, 409);
+  assert.equal(move.json().error, "game_complete");
 });

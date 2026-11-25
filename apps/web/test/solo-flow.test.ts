@@ -3,8 +3,8 @@ import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import { boardsEqual, cloneBoard, type Board, type GameDto } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
-import { gameApi } from "../src/entities/game/api/game";
-import { useGameStore } from "../src/entities/game/model/store";
+import { gameApi } from "@/entities/game/api/game";
+import { useGameStore } from "@/entities/game/model/store";
 
 function gameDto(board: Board): GameDto {
   return {
@@ -33,18 +33,18 @@ test("solo store creates, edits, reloads, checks, resets and stops editing on co
   let writes = 0;
   t.mock.method(gameApi, "create", async () => gameDto(serverBoard));
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id, board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     writes += 1;
     serverBoard = cloneBoard(board);
     return gameDto(serverBoard);
   });
-  t.mock.method(gameApi, "check", async (_id, board) => {
+  t.mock.method(gameApi, "check", async (_id: string, board: Board) => {
     assert.deepEqual(board, serverBoard);
     const correct = boardsEqual(board, SOLUTION);
     return { isComplete: correct, isCorrect: correct, hasConflicts: false, correctCells: [], incorrectCells: [] };
   });
 
-  assert.equal(await store.start("easy"), "solo-flow");
+  assert.equal(await store.start({ difficulty: "easy" }), "solo-flow");
   assert.equal(store.canEdit, true);
   store.select({ row: 0, col: 2 });
   await store.setValue(1);
