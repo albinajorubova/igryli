@@ -25,11 +25,15 @@ export type Puzzle = {
   difficulty: Difficulty;
 };
 
+export const gameRevisionSchema = z.number().int().nonnegative().max(2_147_483_647);
+export type GameRevision = z.infer<typeof gameRevisionSchema>;
+
 export const gameDtoSchema = z.object({
   id: z.string(),
   puzzle: boardSchema,
   board: boardSchema,
   difficulty: difficultySchema,
+  revision: gameRevisionSchema,
   isComplete: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -39,6 +43,7 @@ export type GameDto = z.infer<typeof gameDtoSchema>;
 
 export const saveGameBodySchema = z.object({
   board: boardSchema,
+  revision: gameRevisionSchema,
 }).strict();
 
 export const checkGameBodySchema = z.object({

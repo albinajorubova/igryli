@@ -9,6 +9,7 @@ type Peer = { socket: Socket; seat: PlayerSeat; ready: boolean; queued: SocketEv
 const rooms = new Map<string, Set<Peer>>();
 const maxFrameBytes = 1024;
 const maxQueuedEvents = 128;
+const maxPendingWriteBytes = 64 * 1024;
 
 function frame(opcode: number, payload: Buffer): Buffer {
   const header = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length])
@@ -16,15 +17,27 @@ function frame(opcode: number, payload: Buffer): Buffer {
   return Buffer.concat([header, payload]);
 }
 
+function writeFrame(socket: Socket, opcode: number, payload: Buffer): boolean {
+  if (socket.destroyed) return false;
+  const message = frame(opcode, payload);
+  if (socket.writableLength + message.length > maxPendingWriteBytes) {
+    socket.destroy();
+    return false;
+  }
+  socket.write(message);
+  return true;
+}
+
 function send(peer: Peer, event: SocketEvent): void {
+  if (peer.socket.destroyed) return;
   if (!peer.ready) {
     if (peer.queued.length >= maxQueuedEvents) {
       peer.socket.destroy();
       return;
     }
     peer.queued.push(event);
-  } else if (!peer.socket.destroyed) {
-    peer.socket.write(frame(1, Buffer.from(JSON.stringify(event))));
+  } else {
+    writeFrame(peer.socket, 1, Buffer.from(JSON.stringify(event)));
   }
 }
 
@@ -36,10 +49,23 @@ function connectedSeats(gameId: string): PlayerSeat[] {
   return [...new Set([...(rooms.get(gameId) ?? [])].map((peer) => peer.seat))].sort();
 }
 
+function allowedOrigin(requestOrigin: string | undefined, webOrigin: string, host: string | undefined): boolean {
+  if (requestOrigin === undefined || requestOrigin === webOrigin) return true;
+  if (!host) return false;
+  try {
+    const parsed = new URL(requestOrigin);
+    // React Native Android uses the WebSocket endpoint's HTTP(S) origin by default.
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.host === host && parsed.origin === requestOrigin;
+  } catch {
+    return false;
+  }
+}
+
 export function publishRoomMove(gameId: string, ack: CellMoveAck): void {
   publish(gameId, { type: "cell.changed", ...ack });
-  if (ack.isComplete) {
-    publish(gameId, { type: "game.completed", revision: ack.revision, actorSeat: ack.actorSeat, completedAt: new Date().toISOString() });
+  if (ack.isComplete && ack.completedAt) {
+    publish(gameId, { type: "game.completed", revision: ack.revision, actorSeat: ack.actorSeat, completedAt: ack.completedAt });
   }
 }
 
@@ -70,11 +96,12 @@ function readFrames(peer: Peer, chunk: Buffer): void {
     peer.input = peer.input.subarray(offset + 4 + length);
     const opcode = first & 0x0f;
     if (opcode === 8) {
-      peer.socket.end(frame(8, Buffer.alloc(0)));
+      if (writeFrame(peer.socket, 8, Buffer.alloc(0))) peer.socket.end();
       return;
     }
-    if (opcode === 9) peer.socket.write(frame(10, payload));
-    else if (opcode !== 10) {
+    if (opcode === 9) {
+      if (!writeFrame(peer.socket, 10, payload)) return;
+    } else if (opcode !== 10) {
       peer.socket.destroy();
       return;
     }
@@ -96,7 +123,9 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
     const protocols = (request.headers["sec-websocket-protocol"] ?? "").split(",").map((item) => item.trim());
     const ticket = protocols.find((item) => /^ticket\.[A-Za-z0-9_-]{43}$/.test(item))?.slice(7);
     const key = request.headers["sec-websocket-key"];
-    if (request.headers.origin !== origin || request.headers.upgrade?.toLowerCase() !== "websocket" ||
+    // Browsers use the configured web origin; React Native uses the API host or may omit Origin.
+    if (!allowedOrigin(request.headers.origin, origin, request.headers.host) ||
+      request.headers.upgrade?.toLowerCase() !== "websocket" ||
       request.headers["sec-websocket-version"] !== "13" || typeof key !== "string" ||
       Buffer.from(key, "base64").length !== 16 || !protocols.includes("sudoku.v1") || !ticket) {
       return reject(socket, 401, "Unauthorized");
@@ -125,11 +154,12 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
     if (head.length) readFrames(peer, head);
     void getSnapshot(id, seat).then((snapshot) => {
       if (socket.destroyed) return;
-      socket.write(frame(1, Buffer.from(JSON.stringify({ type: "room.snapshot", snapshot, connectedSeats: connectedSeats(id) }))));
+      const event = { type: "room.snapshot", snapshot, connectedSeats: connectedSeats(id) };
+      if (!writeFrame(socket, 1, Buffer.from(JSON.stringify(event)))) return;
       peer.ready = true;
       for (const event of peer.queued) send(peer, event);
       peer.queued = [];
-      if (!wasConnected) publish(id, { type: "player.presence", seat, connected: true });
+      if (!wasConnected && !socket.destroyed) publish(id, { type: "player.presence", seat, connected: true });
     }).catch((error: unknown) => {
       app.log.error({ errorType: error instanceof Error ? error.name : typeof error }, "Room snapshot failed");
       socket.destroy();

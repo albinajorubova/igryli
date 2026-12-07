@@ -1,4 +1,5 @@
 import {
+  boardsEqual,
   generatePuzzle,
   evaluateBoard,
   findChangedGiven,
@@ -37,8 +38,19 @@ async function authorizedSeat(game: GameRecord, credential?: string): Promise<Pl
 }
 
 async function snapshot(game: GameRecord, seat: PlayerSeat) {
-  const players = await gameRepository.findPlayers(game.id);
-  return toRoomSnapshot(game, players, seat);
+  // Joining can update the room after the final move.
+  const [players, completedAt] = await Promise.all([
+    gameRepository.findPlayers(game.id),
+    game.isComplete ? gameRepository.findCompletionTime(game.id, game.revision) : undefined,
+  ]);
+  return toRoomSnapshot(game, players, seat, completedAt);
+}
+
+async function invitedGame(id: string, inviteHash: string): Promise<GameRecord> {
+  const game = await gameRepository.findById(id);
+  if (!game) throw notFound("Game");
+  if (game.mode !== "duo" || game.inviteTokenHash !== inviteHash) throw gameError(403, "invalid_invite", "Invalid invite");
+  return game;
 }
 
 export const gameService = {
@@ -70,23 +82,31 @@ export const gameService = {
     return snapshot(game, await authorizedSeat(game, credential));
   },
 
-  async join(id: string, inviteToken: string, credential?: string) {
-    const game = await gameRepository.findById(id);
-    if (!game) throw notFound("Game");
-    if (game.mode !== "duo" || game.inviteTokenHash !== tokenHash(inviteToken)) {
-      throw gameError(403, "invalid_invite", "Invalid invite");
-    }
-    if (credential) {
-      const player = await gameRepository.findPlayer(id, tokenHash(credential));
+  async prepareJoin(id: string, inviteToken: string) {
+    const game = await invitedGame(id, tokenHash(inviteToken));
+    if (game.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
+    return { playerCredential: newToken() };
+  },
+
+  async join(id: string, inviteToken: string, credential?: string, confirm = false) {
+    const inviteHash = tokenHash(inviteToken);
+    const game = await invitedGame(id, inviteHash);
+    const credentialHash = credential ? tokenHash(credential) : undefined;
+    if (credentialHash) {
+      const player = await gameRepository.findPlayer(id, credentialHash);
       if (player?.seat === 1 || player?.seat === 2) {
         return { snapshot: await snapshot(game, player.seat), created: false };
       }
     }
+    const playerCredential = confirm ? credential : newToken();
+    if (!playerCredential) throw gameError(401, "unauthorized_player", "Player credential required");
     if (game.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
-    const playerCredential = newToken();
-    const claimed = await gameRepository.claimSecondSeat(id, tokenHash(inviteToken), tokenHash(playerCredential));
-    if (!claimed) throw gameError(409, "room_full", "Room is full");
-    return { snapshot: await snapshot(game, 2), playerCredential, created: true };
+    const claimHash = tokenHash(playerCredential);
+    const claimed = await gameRepository.claimSecondSeat(id, inviteHash, claimHash);
+    if (!claimed && (!confirm || (await gameRepository.findPlayer(id, claimHash))?.seat !== 2)) {
+      throw gameError(409, "room_full", "Room is full");
+    }
+    return { snapshot: await snapshot(game, 2), created: claimed, ...(confirm ? {} : { playerCredential }) };
   },
 
   async move(id: string, command: CellMoveCommand, credential?: string) {
@@ -120,7 +140,7 @@ export const gameService = {
     return issueSocketTicket(id, await authorizedSeat(game, credential));
   },
 
-  async save(id: string, board: Board, credential?: string) {
+  async save(id: string, board: Board, revision?: number, credential?: string) {
     const game = await gameRepository.findById(id);
     if (!game) {
       throw notFound("Game");
@@ -129,12 +149,20 @@ export const gameService = {
       await authorizedSeat(game, credential);
       throw gameError(403, "full_board_write_forbidden", "Full board writes are forbidden for rooms");
     }
+    if (revision === undefined) throw badRequest("Board revision required");
 
     assertMatchesPuzzle(game.puzzle, board);
 
     const isComplete = isSolvedBoard(board, game.solution);
-    const updated = await gameRepository.saveBoard(id, board, isComplete);
-    return toSoloSnapshot(updated);
+    const updated = await gameRepository.saveBoard(id, board, isComplete, revision);
+    if (updated) return toSoloSnapshot(updated);
+
+    const latest = await gameRepository.findById(id);
+    if (!latest) throw notFound("Game");
+    if (latest.mode === "solo" && latest.revision > revision && latest.isComplete === isComplete && boardsEqual(latest.board, board)) {
+      return toSoloSnapshot(latest);
+    }
+    throw gameError(409, "stale_board", "Board has changed since it was loaded");
   },
 
   async check(id: string, board?: Board, credential?: string): Promise<CheckGameResult> {
@@ -152,13 +180,7 @@ export const gameService = {
     }
     assertMatchesPuzzle(game.puzzle, board);
 
-    const result = evaluateBoard(game.puzzle, board, game.solution);
-
-    if (result.isCorrect && !game.isComplete && game.mode === "solo") {
-      await gameRepository.saveBoard(id, board, true);
-    }
-
-    return result;
+    return evaluateBoard(game.puzzle, board, game.solution);
   },
 };
 

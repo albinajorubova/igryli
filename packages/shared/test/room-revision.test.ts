@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloneBoard, type RoomSnapshot } from "@sudoku/shared";
-import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { applyCommittedCell } from "@/entities/game/model/room-revision";
+import { applyCommittedCell, cloneBoard, type RoomSnapshot } from "../src/index";
+import { PUZZLE } from "./fixtures";
 
 const room: RoomSnapshot = {
   id: "room", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), difficulty: "easy",
@@ -12,24 +11,28 @@ const room: RoomSnapshot = {
 };
 
 test("room revisions apply committed digits and clears in order without mutating a prior snapshot", () => {
-  const digit = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: false });
+  const digit = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: false, remainingLives: 2 });
   assert.equal(digit.kind, "applied");
   assert.equal(digit.room.board[0][0], 5);
+  assert.equal(digit.room.remainingLives, 2);
   assert.equal(room.board[0][0], 0);
   const clear = applyCommittedCell(digit.room, { revision: 2, row: 0, col: 0, value: 0, isComplete: false });
   assert.equal(clear.kind, "applied");
   assert.equal(clear.room.board[0][0], 0);
   assert.equal(clear.room.revision, 2);
+  assert.equal(clear.room.remainingLives, 2);
 });
 
 test("duplicate events are ignored and a revision gap requests resynchronization", () => {
   const newer = applyCommittedCell(room, { revision: 2, row: 0, col: 0, value: 5, isComplete: false });
   assert.equal(newer.kind, "gap");
   assert.equal(newer.room, room);
-  const applied = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: true });
+  const completedAt = "2026-11-19T00:05:00.000Z";
+  const applied = applyCommittedCell(room, { revision: 1, row: 0, col: 0, value: 5, isComplete: true, completedAt });
   assert.equal(applied.room.isComplete, true);
   const duplicate = applyCommittedCell(applied.room, { revision: 1, row: 0, col: 0, value: 2, isComplete: false });
   assert.equal(duplicate.kind, "ignored");
   assert.equal(duplicate.room.board[0][0], 5);
   assert.equal(duplicate.room.isComplete, true);
+  assert.equal(duplicate.room.updatedAt, completedAt);
 });

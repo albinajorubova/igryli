@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema, timeLimitSeconds } from "@sudoku/shared";
+import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinCredentialResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema, timeLimitSeconds } from "@sudoku/shared";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -148,6 +148,48 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   assert.equal(soloSnapshotSchema.parse(soloRead.json()).mode, "solo");
 });
 
+test("a prepared room credential can confirm again after a lost response", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
+  const app = await buildApp();
+  let id: string | undefined;
+  t.after(async () => {
+    if (id) await prisma.game.delete({ where: { id } });
+    await app.close();
+    await prisma.$disconnect();
+  });
+  const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
+  const { snapshot, inviteToken, playerCredential: creator } = duoCreateResponseSchema.parse(created.json());
+  id = snapshot.id;
+  const url = `/api/games/${id}`;
+  const read = (credential: string) => app.inject({ method: "GET", url, headers: { authorization: `Bearer ${credential}` } });
+  const prepare = (token: string) => app.inject({
+    method: "POST", url: `${url}/join`, payload: { inviteToken: token, intent: "prepare" },
+  });
+  const confirm = (credential?: string) => app.inject({
+    method: "POST", url: `${url}/join`, payload: { inviteToken, intent: "confirm" },
+    headers: credential ? { authorization: `Bearer ${credential}` } : undefined,
+  });
+
+  assert.equal((await prepare("x".repeat(43))).statusCode, 403);
+  assert.equal((await confirm()).statusCode, 401);
+  const prepared = await prepare(inviteToken);
+  assert.equal(prepared.statusCode, 200);
+  assert.equal(prepared.headers["cache-control"], "no-store");
+  const { playerCredential } = joinCredentialResponseSchema.parse(prepared.json());
+  const other = joinCredentialResponseSchema.parse((await prepare(inviteToken)).json()).playerCredential;
+  assert.equal((await read(playerCredential)).statusCode, 401);
+  assert.equal(roomSnapshotSchema.parse((await read(creator)).json()).players.length, 1);
+
+  const simultaneous = await Promise.all([confirm(playerCredential), confirm(playerCredential)]);
+  assert.deepEqual(simultaneous.map((response) => response.statusCode).sort(), [200, 201]);
+  // The client may have received neither confirmation response.
+  const retry = await confirm(playerCredential);
+  assert.equal(retry.statusCode, 200);
+  assert.equal(joinGameResponseSchema.parse(retry.json()).snapshot.selfSeat, 2);
+  assert.equal(Object.hasOwn(retry.json(), "playerCredential"), false);
+  assert.equal(roomSnapshotSchema.parse((await read(playerCredential)).json()).players.length, 2);
+  assert.equal((await confirm(other)).statusCode, 409);
+});
+
 test("concurrent room moves merge across cells and conflict on the same cell", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
   const app = await buildApp();
   const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
@@ -206,9 +248,6 @@ test("a final cell move persists completion for both seats and remains idempoten
     await app.close();
     await prisma.$disconnect();
   });
-  const joined = await app.inject({ method: "POST", url: `/api/games/${id}/join`, payload: { inviteToken: creator.inviteToken } });
-  const friend = joinGameResponseSchema.parse(joined.json());
-  assert.ok("playerCredential" in friend);
   const stored = await prisma.game.findUniqueOrThrow({ where: { id } });
   const solution = boardSchema.parse(stored.solution);
   const last = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
@@ -219,10 +258,18 @@ test("a final cell move persists completion for both seats and remains idempoten
   board[last.row][last.col] = 0;
   await prisma.game.update({ where: { id }, data: { board } });
   const command = { ...last, expectedValue: 0, value: solution[last.row][last.col], mutationId: randomUUID() };
-  const headers = { authorization: `Bearer ${friend.playerCredential}` };
+  const headers = { authorization: `Bearer ${creator.playerCredential}` };
   const finalMove = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, payload: command, headers });
   assert.equal(finalMove.statusCode, 200);
-  assert.equal(cellMoveAckSchema.parse(finalMove.json()).isComplete, true);
+  const { isComplete, completedAt } = cellMoveAckSchema.parse(finalMove.json());
+  assert.equal(isComplete, true);
+  assert.ok(completedAt);
+  const joined = await app.inject({ method: "POST", url: `/api/games/${id}/join`, payload: { inviteToken: creator.inviteToken } });
+  const friend = joinGameResponseSchema.parse(joined.json());
+  assert.ok("playerCredential" in friend);
+  assert.equal(friend.snapshot.updatedAt, completedAt);
+  // Later room metadata must not change the finish time.
+  await prisma.game.update({ where: { id }, data: { updatedAt: new Date(Date.parse(completedAt) + 60_000) } });
   const retry = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, payload: command, headers });
   assert.deepEqual(retry.json(), finalMove.json());
   for (const credential of [creator.playerCredential, friend.playerCredential]) {
@@ -231,6 +278,7 @@ test("a final cell move persists completion for both seats and remains idempoten
     const snapshot = roomSnapshotSchema.parse(loaded.json());
     assert.equal(snapshot.isComplete, true);
     assert.equal(snapshot.revision, 1);
+    assert.equal(snapshot.updatedAt, completedAt);
     assert.deepEqual(snapshot.board, solution);
   }
 });

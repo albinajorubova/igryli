@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
-import { cloneBoard, type Board, type GameDto } from "@sudoku/shared";
+import { cloneBoard, gameSettingsSchema, type Board, type GameDto } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
 import { useGameStore } from "@/entities/game/model/store";
 import { gameApi } from "@/entities/game/api/game";
 
-function gameDto(board: Board = PUZZLE): GameDto {
+function gameDto(board: Board = PUZZLE, revision = 0): GameDto {
   return {
     id: "game-1",
     puzzle: cloneBoard(PUZZLE),
     board: cloneBoard(board),
     difficulty: "easy",
+    revision,
     isComplete: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
@@ -35,15 +36,17 @@ test("rapid edits are saved in order and the last value survives reload", async 
   const store = prepareStore();
   let serverBoard = cloneBoard(PUZZLE);
   const requests: Board[] = [];
+  const revisions: number[] = [];
   let releaseFirst: (() => void) | undefined;
   const firstSave = new Promise<void>((resolve) => { releaseFirst = resolve; });
 
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
-  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
+  t.mock.method(gameApi, "save", async (_id: string, board: Board, revision: number) => {
     requests.push(cloneBoard(board));
+    revisions.push(revision);
     if (requests.length === 1) await firstSave;
     serverBoard = cloneBoard(board);
-    return gameDto(serverBoard);
+    return gameDto(serverBoard, revision + 1);
   });
 
   await store.load("game-1");
@@ -56,8 +59,96 @@ test("rapid edits are saved in order and the last value survives reload", async 
   releaseFirst?.();
   await Promise.all([first, second]);
   assert.deepEqual(requests.map((board) => board[0][0]), [5, 3]);
+  assert.deepEqual(revisions, [0, 1]);
   await store.load("game-1");
   assert.equal(store.game?.board[0][0], 3);
+});
+
+test("solo lives checks and saves one entry before allowing a correction", async (t) => {
+  const store = prepareStore();
+  const settings = gameSettingsSchema.parse({ difficulty: "easy", playMode: "lives", feedbackMode: "always" });
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((resolve) => { releaseCheck = resolve; });
+  let releaseSave!: () => void;
+  const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+  let saveStarted!: () => void;
+  const saving = new Promise<void>((resolve) => { saveStarted = resolve; });
+  t.mock.method(gameApi, "get", async () => ({ ...gameDto(), mode: "solo" as const, settings }));
+  const save = t.mock.method(gameApi, "save", async (_id: string, board: Board, revision: number) => {
+    saveStarted();
+    await saveGate;
+    return gameDto(board, revision + 1);
+  });
+  t.mock.method(gameApi, "check", async (_id: string, board: Board) => {
+    const wrong = board[0][0] === 4;
+    if (wrong) await checkGate;
+    return { isCorrect: false, isComplete: false, hasConflicts: false, correctCells: [],
+      incorrectCells: wrong ? [{ row: 0, col: 0 }] : [] };
+  });
+
+  await store.load("game-1");
+  store.select({ row: 0, col: 0 });
+  const first = store.setValue(4);
+  assert.equal(store.canEdit, false);
+  await store.setValue(5);
+  assert.equal(store.game?.board[0][0], 4);
+  assert.equal(save.mock.callCount(), 0);
+
+  releaseCheck();
+  await saving;
+  await store.setValue(5);
+  assert.equal(store.game?.board[0][0], 4);
+  releaseSave();
+  await first;
+  assert.equal(store.lives, 2);
+  assert.equal(localStorage.getItem("sudoku-lives-game-1"), "2");
+  assert.equal(store.cells[0][0].incorrect, true);
+
+  await store.setValue(5);
+  assert.equal(store.game?.board[0][0], 5);
+  assert.equal(store.lives, 2);
+  assert.equal(save.mock.callCount(), 2);
+});
+
+test("solo lives checks before saving and charges a retried save once", async (t) => {
+  const store = prepareStore();
+  localStorage.setItem("sudoku-lives-game-1", "1");
+  const settings = gameSettingsSchema.parse({ difficulty: "easy", playMode: "lives", feedbackMode: "always" });
+  let moveChecks = 0;
+  t.mock.method(gameApi, "get", async () => ({ ...gameDto(), mode: "solo" as const, settings }));
+  t.mock.method(gameApi, "check", async (_id: string, board: Board) => {
+    const wrong = board[0][0] === 4;
+    if (wrong && ++moveChecks === 1) throw new Error("check offline");
+    return { isCorrect: false, isComplete: false, hasConflicts: false, correctCells: [],
+      incorrectCells: wrong ? [{ row: 0, col: 0 }] : [] };
+  });
+  let saveAttempts = 0;
+  t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
+    if (++saveAttempts === 1) throw new Error("save offline");
+    return gameDto(board, 1);
+  });
+
+  await store.load("game-1");
+  store.select({ row: 0, col: 0 });
+  await store.setValue(4);
+  assert.equal(saveAttempts, 0);
+  assert.equal(store.game?.board[0][0], 0);
+  assert.equal(store.canEdit, true);
+  assert.match(store.message, /Не удалось проверить ход/);
+
+  await store.setValue(4);
+  assert.equal(store.saveError, true);
+  assert.equal(store.game?.board[0][0], 4);
+  assert.equal(store.lives, 1);
+  await store.retrySave();
+  await store.retrySave();
+  assert.equal(store.saveError, false);
+  assert.equal(store.cells[0][0].incorrect, true);
+  assert.equal(store.lives, 0);
+  assert.equal(store.canEdit, false);
+  assert.match(store.message, /Жизни закончились/);
+  assert.equal(moveChecks, 2);
+  assert.equal(saveAttempts, 2);
 });
 
 test("failed save retains the last edit and an explicit retry persists it", async (t) => {
@@ -130,6 +221,31 @@ test("reloading the saved board discards a failed local edit", async (t) => {
   await store.reloadSaved();
   assert.equal(store.saveError, false);
   assert.equal(store.game?.board[0][0], 0);
+});
+
+test("a stale solo save keeps the draft until the player reloads the newer board", async (t) => {
+  const store = prepareStore();
+  const newer = cloneBoard(PUZZLE);
+  newer[0][1] = 3;
+  const get = t.mock.method(gameApi, "get", async () => gameDto());
+  const save = t.mock.method(gameApi, "save", async () => {
+    throw Object.assign(new Error("conflict"), { isAxiosError: true, response: { status: 409, data: { error: "stale_board" } } });
+  });
+  await store.load("game-1");
+  store.select({ row: 0, col: 0 });
+  await store.setValue(5);
+  assert.equal(store.saveConflict, true);
+  assert.equal(store.canEdit, false);
+  assert.equal(store.game?.board[0][0], 5);
+  assert.match(store.message, /в другой вкладке/);
+  await store.retrySave();
+  assert.equal(save.mock.callCount(), 1);
+
+  get.mock.mockImplementation(async () => gameDto(newer, 1));
+  await store.reloadSaved();
+  assert.equal(store.saveError, false);
+  assert.equal(store.game?.revision, 1);
+  assert.deepEqual(store.game?.board, newer);
 });
 
 test("check waits for the latest board save before asking the server", async (t) => {

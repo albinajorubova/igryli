@@ -12,6 +12,7 @@ function gameDto(board: Board): GameDto {
     puzzle: cloneBoard(PUZZLE),
     board: cloneBoard(board),
     difficulty: "easy",
+    revision: 0,
     isComplete: boardsEqual(board, SOLUTION),
     createdAt: "2026-11-18T12:00:00.000Z",
     updatedAt: "2026-11-18T12:00:00.000Z",

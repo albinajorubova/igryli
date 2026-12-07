@@ -1,11 +1,8 @@
 import { z } from "zod";
 import { cellValueSchema, positionSchema } from "./board";
-import { difficultySchema, gameDtoSchema } from "./game";
+import { difficultySchema, gameDtoSchema, gameRevisionSchema } from "./game";
 import { sessionModeSchema } from "./session";
 import { gameSettingsSchema, MAX_LIVES } from "./game-settings";
-
-export const gameRevisionSchema = z.number().int().nonnegative();
-export type GameRevision = z.infer<typeof gameRevisionSchema>;
 
 export const playerSeatSchema = z.union([z.literal(1), z.literal(2)]);
 export type PlayerSeat = z.infer<typeof playerSeatSchema>;
@@ -21,7 +18,6 @@ export const privateTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 export const soloSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("solo"),
-  revision: gameRevisionSchema,
   settings: gameSettingsSchema.optional(),
 }).strict();
 export type SoloSnapshot = z.infer<typeof soloSnapshotSchema>;
@@ -30,7 +26,6 @@ export const roomSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("duo"),
   settings: gameSettingsSchema,
   remainingLives: z.number().int().min(0).max(MAX_LIVES),
-  revision: gameRevisionSchema,
   selfSeat: playerSeatSchema,
   players: z.array(roomPlayerSchema).min(1).max(2).refine((players) =>
     players.some((player) => player.seat === 1) && new Set(players.map((player) => player.seat)).size === players.length,
@@ -63,7 +58,9 @@ export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 
 export const joinGameRequestSchema = z.object({
   inviteToken: privateTokenSchema,
+  intent: z.enum(["prepare", "confirm"]).optional(),
 }).strict();
+export const joinCredentialResponseSchema = duoCreateResponseSchema.pick({ playerCredential: true });
 export const joinGameResponseSchema = z.union([
   z.object({ snapshot: roomSnapshotSchema, playerCredential: privateTokenSchema }).strict(),
   z.object({ snapshot: roomSnapshotSchema }).strict(),
@@ -87,6 +84,7 @@ export const cellMoveAckSchema = z.object({
   col: positionSchema.shape.col,
   value: cellValueSchema,
   isComplete: z.boolean(),
+  completedAt: z.string().datetime().optional(),
   remainingLives: z.number().int().min(0).max(MAX_LIVES).optional(),
 }).strict();
 export type CellMoveAck = z.infer<typeof cellMoveAckSchema>;
@@ -99,6 +97,7 @@ export const errorCodeSchema = z.enum([
   "unauthorized_player",
   "immutable_given",
   "stale_cell",
+  "stale_board",
   "game_complete",
   "mutation_id_reused",
   "full_board_write_forbidden",

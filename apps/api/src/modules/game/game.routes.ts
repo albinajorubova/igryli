@@ -28,7 +28,9 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
   app.post("/games/:id/join", async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const body = joinGameRequestSchema.parse(request.body);
-    const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization));
+    reply.header("Cache-Control", "no-store");
+    if (body.intent === "prepare") return gameService.prepareJoin(id, body.inviteToken);
+    const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization), body.intent === "confirm");
     const { created, ...response } = result;
     return reply.code(created ? 201 : 200).send(response);
   });
@@ -48,8 +50,8 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch("/games/:id", async (request) => {
     const { id } = idParamsSchema.parse(request.params);
-    const body = saveGameBodySchema.parse(request.body);
-    return gameService.save(id, body.board, bearer(request.headers.authorization));
+    const body = z.union([saveGameBodySchema, checkGameBodySchema]).parse(request.body);
+    return gameService.save(id, body.board, "revision" in body ? body.revision : undefined, bearer(request.headers.authorization));
   });
 
   app.post("/games/:id/check", async (request) => {

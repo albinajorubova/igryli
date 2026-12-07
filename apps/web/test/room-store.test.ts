@@ -7,7 +7,7 @@ import { gameApi } from "@/entities/game/api/game";
 import { useGameStore } from "@/entities/game/model/store";
 import { roomInviteLink } from "@/entities/game/model/room-credential";
 
-test("an invite is redeemed once and the room stays read only while offline", async (t) => {
+test("a lost join response reuses the saved credential and keeps the room read only while offline", async (t) => {
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: (key: string) => values.get(key) ?? null,
@@ -32,16 +32,23 @@ test("an invite is redeemed once and the room stays read only while offline", as
     settings: { difficulty: "easy", playMode: "relaxed", feedbackMode: "off", hints: false }, remainingLives: 3,
     players: [{ seat: 1, joinedAt: "2026-11-19T00:00:00.000Z" }, { seat: 2, joinedAt: "2026-11-19T00:00:00.000Z" }],
   };
+  const prepare = t.mock.method(gameApi, "prepareJoin", async () => ({ playerCredential: "b".repeat(43) }));
   let joins = 0;
-  t.mock.method(gameApi, "join", async (_id: string, invite: string) => {
+  t.mock.method(gameApi, "join", async (_id: string, invite: string, credential: string) => {
     joins += 1;
     assert.equal(invite, "a".repeat(43));
-    return { snapshot, playerCredential: "b".repeat(43) };
+    assert.equal(credential, "b".repeat(43));
+    assert.equal(values.get("sudoku-room-player:room-1"), credential);
+    if (joins === 1) throw new Error("Join response lost");
+    return { snapshot };
   });
   t.mock.method(gameApi, "get", async (_id: string, credential?: string) => {
     assert.equal(credential, "b".repeat(43));
     return snapshot;
   });
+  setActivePinia(createPinia());
+  await assert.rejects(useGameStore().load("room-1"), /Join response lost/);
+  assert.notEqual(location.hash, "");
   setActivePinia(createPinia());
   const store = useGameStore();
   await store.load("room-1");
@@ -51,7 +58,8 @@ test("an invite is redeemed once and the room stays read only while offline", as
   assert.equal(location.hash, "");
   await store.load("room-1");
   assert.equal(store.room?.selfSeat, 2);
-  assert.equal(joins, 1);
+  assert.equal(joins, 2);
+  assert.equal(prepare.mock.callCount(), 1);
 });
 
 test("initial room read reports invalid access and a missing room", async (t) => {

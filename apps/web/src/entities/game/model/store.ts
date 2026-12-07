@@ -39,7 +39,9 @@ export const useGameStore = defineStore("game", () => {
   const message = ref("");
   const messageTone = ref<MessageTone>("info");
   const saving = ref(false);
-  const saveError = ref(false);
+  const saveFailure = ref<"stale_board" | "save_failed" | null>(null);
+  const saveError = computed(() => saveFailure.value !== null);
+  const saveConflict = computed(() => saveFailure.value === "stale_board");
   const checking = ref(false);
   const resetting = ref(false);
   const feedbackMode = ref<FeedbackMode>("off");
@@ -55,6 +57,7 @@ export const useGameStore = defineStore("game", () => {
   let gameEpoch = 0;
   let activeSaveCalls = 0;
   let pendingResetVersion: number | null = null;
+  let pendingLifeFeedback: { result: CheckGameResult; position: Position } | null = null;
   const canEdit = computed(() => status.value === "ready" && !!game.value && !game.value.isComplete &&
     (!room.value || roomConnection.value === "ready" && !roomPending.value) &&
     !timeExpired.value && !(playMode.value === "lives" && lives.value === 0) &&
@@ -92,25 +95,35 @@ export const useGameStore = defineStore("game", () => {
     room, setRoom, setMessage, currentEpoch: () => gameEpoch,
   });
 
-  function attachSaver(id: string): void {
+  function attachSaver({ id, revision }: GameDto): void {
     const epoch = ++gameEpoch;
     saver = new BoardSaveQueue(
-      (board) => gameApi.save(id, board),
+      (board) => gameApi.save(id, board, revision),
       (saved, board) => {
+        revision = saved.revision;
         if (epoch !== gameEpoch || game.value?.id !== id) return;
         const current = game.value;
         solo.value = boardsEqual(current.board, board) ? saved : { ...saved, board: current.board, isComplete: current.isComplete };
+        if (pendingLifeFeedback) {
+          const { result, position } = pendingLifeFeedback;
+          pendingLifeFeedback = null;
+          applyLifeFeedback(result, position);
+        }
       },
     );
-    saveError.value = false;
+    saveFailure.value = null;
     saving.value = false;
     activeSaveCalls = 0;
     pendingResetVersion = null;
+    pendingLifeFeedback = null;
   }
 
-  function reportSaveError(): void {
-    saveError.value = true;
-    setMessage("Не удалось сохранить ход. Повторите сохранение или загрузите сохранённую сетку.", "error");
+  function reportSaveError(error: unknown): void {
+    const stale = axios.isAxiosError(error) && error.response?.data?.error === "stale_board";
+    saveFailure.value = stale ? "stale_board" : "save_failed";
+    setMessage(stale
+      ? "Сетка изменилась в другой вкладке или на другом устройстве. Загрузите сохранённую сетку, чтобы продолжить."
+      : "Не удалось сохранить ход. Повторите сохранение или загрузите сохранённую сетку.", "error");
   }
 
   async function saveBoard(board: Board): Promise<boolean> {
@@ -121,8 +134,8 @@ export const useGameStore = defineStore("game", () => {
     try {
       await queue.enqueue(board);
       return true;
-    } catch {
-      if (saver === queue) reportSaveError();
+    } catch (error) {
+      if (saver === queue) reportSaveError(error);
       return false;
     } finally {
       if (saver === queue) {
@@ -158,7 +171,7 @@ export const useGameStore = defineStore("game", () => {
     solo.value = null;
     room.value = null;
     selected.value = null;
-    saveError.value = false;
+    saveFailure.value = null;
     checking.value = false;
     resetting.value = false;
     saver = null;
@@ -172,7 +185,7 @@ export const useGameStore = defineStore("game", () => {
     }
     if (requestEpoch !== gameEpoch) return created.id;
     solo.value = created;
-    attachSaver(created.id);
+    attachSaver(created);
     playMode.value = settings.playMode;
     feedbackMode.value = selectedFeedback;
     showHints.value = hints;
@@ -204,7 +217,7 @@ export const useGameStore = defineStore("game", () => {
     solo.value = null;
     room.value = null;
     selected.value = null;
-    saveError.value = false;
+    saveFailure.value = null;
     checking.value = false;
     resetting.value = false;
     saving.value = false;
@@ -214,13 +227,19 @@ export const useGameStore = defineStore("game", () => {
     let loaded: GameSnapshot;
     try {
       const inviteToken = typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.slice(1)).get("invite");
-      const credential = roomCredential(id) ?? undefined;
+      let credential = roomCredential(id);
       if (inviteToken) {
-        const joined = await gameApi.join(id, inviteToken, credential);
-        if ("playerCredential" in joined) saveRoomCredential(id, joined.playerCredential);
+        if (!credential) {
+          const prepared = await gameApi.prepareJoin(id, inviteToken);
+          if (requestEpoch !== gameEpoch) return;
+          credential = roomCredential(id) ?? prepared.playerCredential;
+          saveRoomCredential(id, credential);
+        }
+        await gameApi.join(id, inviteToken, credential);
+        if (requestEpoch !== gameEpoch) return;
         window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       }
-      loaded = await gameApi.get(id, roomCredential(id) ?? undefined);
+      loaded = await gameApi.get(id, credential ?? undefined);
     } catch (error) {
       if (requestEpoch !== gameEpoch) return;
       status.value = "error";
@@ -247,7 +266,7 @@ export const useGameStore = defineStore("game", () => {
       return;
     }
     solo.value = loaded;
-    attachSaver(id);
+    attachSaver(loaded);
     const play = readPlaySettings(id, loaded.createdAt);
     const settings = loaded.settings;
     playMode.value = settings?.playMode ?? play.mode;
@@ -282,16 +301,33 @@ export const useGameStore = defineStore("game", () => {
       await setRoomValue(room.value, position, value);
       return;
     }
-    const next = cloneBoard(game.value.board);
+    const current = game.value;
+    const previousFeedback = feedback.value;
+    const next = cloneBoard(current.board);
     next[position.row][position.col] = value;
-    solo.value = { ...game.value, board: next };
-    const version = ++boardVersion;
+    solo.value = { ...current, board: next };
+    boardVersion += 1;
     feedback.value = null;
     setMessage("");
-    const saved = await saveBoard(next);
-    if (saved && playMode.value === "lives" && version === boardVersion) {
-      await inspect(next, version, position, value);
+    if (playMode.value === "lives") {
+      const epoch = gameEpoch;
+      checking.value = true;
+      try {
+        const result = await gameApi.check(current.id, next);
+        if (epoch !== gameEpoch) return;
+        pendingLifeFeedback = { result, position };
+        await saveBoard(next);
+      } catch {
+        if (epoch !== gameEpoch) return;
+        solo.value = current;
+        feedback.value = previousFeedback;
+        setMessage("Не удалось проверить ход. Повторите ввод.", "error");
+      } finally {
+        if (epoch === gameEpoch) checking.value = false;
+      }
+      return;
     }
+    await saveBoard(next);
   }
 
   async function reset(): Promise<void> {
@@ -350,9 +386,9 @@ export const useGameStore = defineStore("game", () => {
     const id = game.value.id;
     try {
       await saver?.flush();
-    } catch {
+    } catch (error) {
       if (epoch === gameEpoch) {
-        reportSaveError();
+        reportSaveError(error);
         checking.value = false;
       }
       return;
@@ -386,26 +422,31 @@ export const useGameStore = defineStore("game", () => {
     setMessage(checkResultMessage(result), checkResultTone(result));
   }
 
-  async function inspect(board: Board, version: number, position?: Position, value?: CellValue): Promise<void> {
+  function applyLifeFeedback(result: CheckGameResult, position?: Position): void {
+    const current = solo.value;
+    if (!current) return;
+    if (position && current.board[position.row][position.col] !== EMPTY &&
+        result.incorrectCells.some((cell) => cell.row === position.row && cell.col === position.col)) {
+      lives.value = Math.max(0, lives.value - 1);
+      saveLives(current.id, lives.value);
+      if (lives.value === 0) setMessage("Жизни закончились. Сбросьте игру, чтобы начать заново.", "error");
+    }
+    feedback.value = result;
+    if (result.isCorrect) {
+      solo.value = { ...current, isComplete: true };
+      clock.finish();
+      persistPlaySettings();
+    }
+  }
+
+  async function inspect(board: Board, version: number): Promise<void> {
     if (!game.value) return;
     const id = game.value.id;
     const epoch = lifeEpoch;
     try {
       const result = await gameApi.check(id, board);
       if (!game.value || game.value.id !== id || playMode.value !== "lives" || epoch !== lifeEpoch) return;
-      if (position && value !== EMPTY && result.incorrectCells.some((cell) => cell.row === position.row && cell.col === position.col)) {
-        lives.value = Math.max(0, lives.value - 1);
-        saveLives(id, lives.value);
-        if (lives.value === 0) setMessage("Жизни закончились. Сбросьте игру, чтобы начать заново.", "error");
-      }
-      if (version === boardVersion) {
-        feedback.value = result;
-        if (result.isCorrect) {
-          solo.value = { ...game.value, isComplete: true };
-          clock.finish();
-          persistPlaySettings();
-        }
-      }
+      if (version === boardVersion) applyLifeFeedback(result);
     } catch {
       if (epoch === lifeEpoch && version === boardVersion) setMessage("Не удалось проверить ход. Попробуйте ещё раз.", "error");
     }
@@ -446,16 +487,16 @@ export const useGameStore = defineStore("game", () => {
 
   async function retrySave(): Promise<void> {
     const queue = saver;
-    if (!queue || !saveError.value) return;
+    if (!queue || saving.value || saveFailure.value !== "save_failed") return;
     saving.value = true;
     try {
       await queue.retry();
       if (queue !== saver) return;
       finishPendingReset();
-      saveError.value = false;
-      setMessage("Ход сохранён.", "success");
-    } catch {
-      if (queue === saver) reportSaveError();
+      saveFailure.value = null;
+      if (lives.value > 0) setMessage("Ход сохранён.", "success");
+    } catch (error) {
+      if (queue === saver) reportSaveError(error);
     } finally {
       if (queue === saver) saving.value = false;
     }
@@ -481,6 +522,7 @@ export const useGameStore = defineStore("game", () => {
     messageTone,
     saving,
     saveError,
+    saveConflict,
     checking,
     resetting,
     canEdit,

@@ -35,6 +35,12 @@ test("routes reject malformed boards before persistence", async (t) => {
   assert.equal(save.statusCode, 400);
   assert.equal(save.json().error, "validation_error");
 
+  const invalidRevision = await app.inject({
+    method: "PATCH", url: "/api/games/game-1", payload: { board: PUZZLE, revision: 2_147_483_648 },
+  });
+  assert.equal(invalidRevision.statusCode, 400);
+  assert.equal(invalidRevision.json().error, "validation_error");
+
   const invalidValue = cloneBoard(PUZZLE) as number[][];
   invalidValue[0][0] = 10;
   const check = await app.inject({ method: "POST", url: "/api/games/game-1/check", payload: { board: invalidValue } });
@@ -52,29 +58,22 @@ test("save rejects an edited given without writing to the database", async (t) =
 
   const board = cloneBoard(PUZZLE);
   board[0][2] = board[0][2] === 1 ? 2 : 1;
-  await assert.rejects(gameService.save("game-1", board), (error: unknown) =>
+  await assert.rejects(gameService.save("game-1", board, 0), (error: unknown) =>
     typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 400,
   );
   assert.equal(writes, 0);
 });
 
-test("check recognizes a solved board and persists completion", async (t) => {
+test("solo check recognizes a solved board without changing the saved game", async (t) => {
   t.mock.method(gameRepository, "findById", async () => persistedGame());
-  let savedBoard: unknown;
-  let savedComplete: unknown;
-  t.mock.method(gameRepository, "saveBoard", async (_id, board, isComplete) => {
-    savedBoard = board;
-    savedComplete = isComplete;
-    return persistedGame();
-  });
+  const save = t.mock.method(gameRepository, "saveBoard", async () => persistedGame());
 
   const result = await gameService.check("game-1", cloneBoard(SOLUTION));
   assert.equal(result.isComplete, true);
   assert.equal(result.isCorrect, true);
   assert.equal(result.hasConflicts, false);
   assert.deepEqual(result.incorrectCells, []);
-  assert.deepEqual(savedBoard, SOLUTION);
-  assert.equal(savedComplete, true);
+  assert.equal(save.mock.callCount(), 0);
 });
 
 test("room check reads the stored board without writing an older snapshot", async (t) => {

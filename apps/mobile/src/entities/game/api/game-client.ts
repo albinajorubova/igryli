@@ -1,0 +1,57 @@
+import {
+  cellMoveAckSchema,
+  checkGameResultSchema,
+  duoCreateResponseSchema,
+  gameSnapshotSchema,
+  joinCredentialResponseSchema,
+  joinGameResponseSchema,
+  socketTicketResponseSchema,
+  soloSnapshotSchema,
+  type Board,
+  type CellMoveCommand,
+  type GameSettings,
+} from "@sudoku/shared";
+import { createHttpClient } from "../../../shared/api/http";
+
+export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch) {
+  const http = createHttpClient(baseUrl, fetcher);
+  const gamePath = (id: string) => `/api/games/${encodeURIComponent(id)}`;
+
+  return {
+    createSolo(settings: GameSettings) {
+      return http.request("POST", "/api/games", soloSnapshotSchema, { body: { mode: "solo", settings } });
+    },
+    createRoom(settings: GameSettings) {
+      return http.request("POST", "/api/games", duoCreateResponseSchema, { body: { mode: "duo", settings } });
+    },
+    get(id: string, credential?: string) {
+      return http.request("GET", gamePath(id), gameSnapshotSchema, { credential });
+    },
+    prepareJoin(id: string, inviteToken: string) {
+      return http.request("POST", `${gamePath(id)}/join`, joinCredentialResponseSchema, { body: { inviteToken, intent: "prepare" } });
+    },
+    join(id: string, inviteToken: string, credential: string) {
+      return http.request("POST", `${gamePath(id)}/join`, joinGameResponseSchema, { body: { inviteToken, intent: "confirm" }, credential });
+    },
+    saveSolo(id: string, board: Board, revision: number) {
+      return http.request("PATCH", gamePath(id), soloSnapshotSchema, { body: { board, revision } });
+    },
+    checkSolo(id: string, board: Board) {
+      return http.request("POST", `${gamePath(id)}/check`, checkGameResultSchema, { body: { board } });
+    },
+    checkRoom(id: string, credential: string) {
+      return http.request("POST", `${gamePath(id)}/check`, checkGameResultSchema, { body: {}, credential });
+    },
+    move(id: string, command: CellMoveCommand, credential: string) {
+      return http.request("PATCH", `${gamePath(id)}/cells`, cellMoveAckSchema, { body: command, credential });
+    },
+    socketTicket(id: string, credential: string) {
+      return http.request("POST", `${gamePath(id)}/socket-ticket`, socketTicketResponseSchema, { body: {}, credential });
+    },
+    socketUrl(id: string) {
+      const url = new URL(`${gamePath(id)}/live`, http.origin);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      return url.toString();
+    },
+  };
+}

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AxiosError } from "axios";
 import { cloneBoard, type CellMoveCommand, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { gameApi } from "@/entities/game/api/game";
 import { RoomLive, type RoomConnectionState } from "@/entities/game/model/room-live";
+import { http } from "@/shared/api/http";
 import { createRoomStore, credential, deferred, FakeSocket, mockRoomApi, nextTurn, room,
   setupRoomBrowser, ticket } from "./support/room-live";
 
@@ -52,6 +54,30 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   assert.equal(store.canEdit, false);
 });
 
+test("the room timer uses the same finish time live and after reload", async (t) => {
+  setupRoomBrowser(t);
+  let persisted = room;
+  mockRoomApi(t, async () => persisted);
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  const socket = FakeSocket.instances[0];
+  socket.emit({ type: "room.snapshot", snapshot: room, connectedSeats: [1, 2] });
+
+  const completedAt = new Date(Date.parse(room.createdAt) + 300_000).toISOString();
+  socket.emit({ type: "cell.changed", mutationId: crypto.randomUUID(), revision: 1,
+    actorSeat: 2, row: 0, col: 0, value: 5, isComplete: true, completedAt });
+  assert.equal(store.elapsedSeconds, 300);
+  socket.emit({ type: "game.completed", revision: 1, actorSeat: 2, completedAt });
+  assert.equal(store.elapsedSeconds, 300);
+
+  const board = cloneBoard(room.board);
+  board[0][0] = 5;
+  persisted = { ...room, board, revision: 1, isComplete: true, updatedAt: completedAt };
+  await store.load(room.id);
+  assert.equal(store.elapsedSeconds, 300);
+});
+
 test("a second revision gap during a delayed snapshot keeps editing disabled", async (t) => {
   setupRoomBrowser(t);
   const delayed = deferred<RoomSnapshot>();
@@ -79,15 +105,20 @@ test("a second revision gap during a delayed snapshot keeps editing disabled", a
   store.stopRoomLive();
 });
 
-test("lost move response retries the identical mutation and keeps one committed revision", async (t) => {
+test("a move timeout retries the identical mutation and keeps one committed revision", async (t) => {
   setupRoomBrowser(t);
   mockRoomApi(t);
   const commands: string[] = [];
-  t.mock.method(gameApi, "move", async (_id: string, command: CellMoveCommand) => {
+  const adapter = http.defaults.adapter;
+  t.after(() => { http.defaults.adapter = adapter; });
+  http.defaults.adapter = async (config) => {
+    assert.equal(config.timeout, 10_000);
+    const command: CellMoveCommand = JSON.parse(config.data);
     commands.push(command.mutationId);
-    if (commands.length === 1) throw new Error("response lost");
-    return { ...command, actorSeat: 1 as const, revision: 1, isComplete: false };
-  });
+    if (commands.length === 1) throw new AxiosError("response timed out", AxiosError.ECONNABORTED, config);
+    return { data: { ...command, actorSeat: 1, revision: 1, isComplete: false },
+      status: 200, statusText: "OK", headers: {}, config };
+  };
   const store = createRoomStore(t);
   await store.load(room.id);
   await nextTurn();

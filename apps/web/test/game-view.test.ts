@@ -26,6 +26,7 @@ test("cell view derives selection, clues, conflict feedback, and box borders", (
     puzzle: cloneBoard(PUZZLE),
     board,
     difficulty: "easy",
+    revision: 0,
     isComplete: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",

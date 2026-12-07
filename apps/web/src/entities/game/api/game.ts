@@ -1,4 +1,4 @@
-import type { Board, CellMoveAck, CellMoveCommand, CheckGameResult, DuoCreateResponse, GameDto, GameSettings, GameSnapshot, JoinGameResponse, SocketTicketResponse, SoloSnapshot } from "@sudoku/shared";
+import { joinCredentialResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type GameSnapshot, type JoinGameResponse, type SocketTicketResponse, type SoloSnapshot } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
 
 export const gameApi = {
@@ -16,14 +16,19 @@ export const gameApi = {
     }).then((res) => res.data);
   },
 
-  join(id: string, inviteToken: string, credential?: string) {
-    return http.post<JoinGameResponse>(`/api/games/${id}/join`, { inviteToken }, {
-      headers: credential ? { Authorization: `Bearer ${credential}` } : undefined,
+  prepareJoin(id: string, inviteToken: string) {
+    return http.post(`/api/games/${id}/join`, { inviteToken, intent: "prepare" })
+      .then((res) => joinCredentialResponseSchema.parse(res.data));
+  },
+
+  join(id: string, inviteToken: string, credential: string) {
+    return http.post<JoinGameResponse>(`/api/games/${id}/join`, { inviteToken, intent: "confirm" }, {
+      headers: { Authorization: `Bearer ${credential}` },
     }).then((res) => res.data);
   },
 
-  save(id: string, board: Board) {
-    return http.patch<GameDto>(`/api/games/${id}`, { board }).then((res) => res.data);
+  save(id: string, board: Board, revision: number) {
+    return http.patch<GameDto>(`/api/games/${id}`, { board, revision }).then((res) => res.data);
   },
 
   check(id: string, board: Board) {
@@ -40,7 +45,7 @@ export const gameApi = {
 
   socketTicket(id: string, credential: string) {
     return http.post<SocketTicketResponse>(`/api/games/${id}/socket-ticket`, {}, {
-      headers: { Authorization: `Bearer ${credential}` }, timeout: 10000,
+      headers: { Authorization: `Bearer ${credential}` },
     }).then((res) => res.data);
   },
 };

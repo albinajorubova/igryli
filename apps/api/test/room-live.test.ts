@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
-import { socketEventSchema, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
+import { cloneBoard, socketEventSchema, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
 import { attachRoomLive, publishRoomMove } from "../src/modules/game/room-live";
 import { issueSocketTicket } from "../src/modules/game/socket-ticket";
@@ -69,7 +70,7 @@ class TestSocket {
   }
 }
 
-async function connect(port: number, ticket: string): Promise<TestSocket> {
+async function connect(port: number, ticket: string, requestOrigin: string | null = origin): Promise<TestSocket> {
   const socket = createConnection({ host: "127.0.0.1", port });
   const client = new TestSocket(socket);
   socket.write([
@@ -77,7 +78,7 @@ async function connect(port: number, ticket: string): Promise<TestSocket> {
     `Host: 127.0.0.1:${port}`,
     "Upgrade: websocket",
     "Connection: Upgrade",
-    `Origin: ${origin}`,
+    ...(requestOrigin ? [`Origin: ${requestOrigin}`] : []),
     "Sec-WebSocket-Version: 13",
     `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
     `Sec-WebSocket-Protocol: sudoku.v1, ticket.${ticket}`,
@@ -119,16 +120,44 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
   assert.deepEqual(await first.next("friend joined"), { type: "player.presence", seat: 2, connected: true });
   assert.deepEqual(await second.next("friend presence"), { type: "player.presence", seat: 2, connected: true });
 
-  const ack = { mutationId: randomUUID(), revision: 1, actorSeat: 1 as const, row: 0, col: 0, value: 5, isComplete: true };
+  const ack = { mutationId: randomUUID(), revision: 1, actorSeat: 1 as const, row: 0, col: 0, value: 5,
+    isComplete: true, completedAt: "2026-11-19T00:05:00.000Z" };
   publishRoomMove(room.id, ack);
   for (const client of [first, second]) {
     assert.deepEqual(await client.next("cell changed"), { type: "cell.changed", ...ack });
-    const completed = await client.next("game completed");
-    assert.equal(completed.type, "game.completed");
-    if (completed.type === "game.completed") assert.equal(completed.revision, 1);
+    assert.deepEqual(await client.next("game completed"), {
+      type: "game.completed", revision: 1, actorSeat: 1, completedAt: ack.completedAt,
+    });
   }
   second.socket.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0]));
   assert.deepEqual(await first.next("friend left"), { type: "player.presence", seat: 2, connected: false });
+});
+
+test("native API Origin or no Origin still needs a one-use ticket; foreign browser Origin is rejected", async (t) => {
+  const app = Fastify({ logger: false });
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...room, selfSeat: seat }));
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const port = Number(new URL(address).port);
+  const clients: TestSocket[] = [];
+  t.after(async () => {
+    for (const client of clients) client.socket.destroy();
+    await app.close();
+  });
+  const ticket = issueSocketTicket(room.id, 1).ticket;
+  const foreign = await connect(port, ticket, "https://foreign.example");
+  clients.push(foreign);
+  assert.equal(await foreign.header(), 401);
+  const native = await connect(port, ticket, "http://127.0.0.1:" + port);
+  clients.push(native);
+  assert.equal(await native.header(), 101);
+  assert.equal((await native.next()).type, "room.snapshot");
+  const replay = await connect(port, ticket, null);
+  clients.push(replay);
+  assert.equal(await replay.header(), 401);
+  const noOrigin = await connect(port, issueSocketTicket(room.id, 2).ticket, null);
+  clients.push(noOrigin);
+  assert.equal(await noOrigin.header(), 101);
+  assert.equal((await noOrigin.next()).type, "room.snapshot");
 });
 
 test("an idle room sends heartbeat events without changing its revision", async (t) => {
@@ -141,4 +170,46 @@ test("an idle room sends heartbeat events without changing its revision", async 
   assert.equal((await client.next()).type, "room.snapshot");
   assert.equal((await client.next()).type, "player.presence");
   assert.deepEqual(await client.next("idle heartbeat"), { type: "room.heartbeat" });
+});
+
+test("a full send buffer disconnects only the slow peer, which can reconnect for the latest board", { timeout: 5000 }, async (t) => {
+  const app = Fastify({ logger: false });
+  let latest = room;
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...latest, selfSeat: seat }));
+  const port = Number(new URL(await app.listen({ host: "127.0.0.1", port: 0 })).port);
+  const clients: TestSocket[] = [];
+  t.after(async () => {
+    for (const client of clients) client.socket.destroy();
+    await app.close();
+  });
+  const upgraded = new Promise<Socket>((resolve) => {
+    app.server.once("upgrade", (_request, socket) => resolve(socket));
+  });
+  const slow = await connect(port, issueSocketTicket(room.id, 1).ticket);
+  clients.push(slow);
+  const slowSocket = await upgraded;
+  assert.equal((await slow.next()).type, "room.snapshot");
+  assert.equal((await slow.next()).type, "player.presence");
+
+  const healthy = await connect(port, issueSocketTicket(room.id, 2).ticket);
+  clients.push(healthy);
+  assert.equal((await healthy.next()).type, "room.snapshot");
+  assert.equal((await healthy.next()).type, "player.presence");
+
+  const board = cloneBoard(room.board);
+  board[0][0] = 5;
+  latest = { ...room, board, revision: 1 };
+  const move = { mutationId: randomUUID(), revision: 1, actorSeat: 2 as const, row: 0, col: 0, value: 5, isComplete: false };
+  // Hold a synthetic server write in Node's buffer without relying on TCP timing.
+  slowSocket.cork();
+  slowSocket.write(Buffer.alloc(64 * 1024 - 1));
+  const closed = once(slow.socket, "close");
+  publishRoomMove(room.id, move);
+  assert.deepEqual(await healthy.next("move"), { type: "cell.changed", ...move });
+  await closed;
+  assert.deepEqual(await healthy.next("slow peer disconnected"), { type: "player.presence", seat: 1, connected: false });
+
+  const reconnected = await connect(port, issueSocketTicket(room.id, 1).ticket);
+  clients.push(reconnected);
+  assert.deepEqual(await reconnected.next("reconnect snapshot"), { type: "room.snapshot", snapshot: latest, connectedSeats: [1, 2] });
 });

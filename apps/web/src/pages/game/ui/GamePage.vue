@@ -53,7 +53,7 @@ async function copyInvite(): Promise<void> {
     </div>
 
     <div v-if="store.saveError" :class="s.recovery">
-      <button type="button" :disabled="store.saving" @click="store.retrySave">Повторить сохранение</button>
+      <button v-if="!store.saveConflict" type="button" :disabled="store.saving" @click="store.retrySave">Повторить сохранение</button>
       <button type="button" :disabled="store.saving" @click="reloadSaved">Загрузить сохранённую сетку</button>
     </div>
     <p v-if="store.roomConnection === 'unauthorized' || store.roomConnection === 'missing'" :class="s.recovery">

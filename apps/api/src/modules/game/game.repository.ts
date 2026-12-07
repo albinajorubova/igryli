@@ -46,6 +46,14 @@ export const gameRepository = {
     return prisma.gamePlayer.findMany({ where: { gameId }, orderBy: { seat: "asc" } });
   },
 
+  async findCompletionTime(gameId: string, revision: number) {
+    const move = await prisma.gameMove.findFirst({
+      where: { gameId, revision, isComplete: true },
+      select: { createdAt: true },
+    });
+    return move?.createdAt;
+  },
+
   async claimSecondSeat(gameId: string, inviteTokenHash: string, credentialHash: string) {
     return prisma.$transaction(async (tx) => {
       const claim = await tx.game.updateMany({
@@ -76,32 +84,35 @@ export const gameRepository = {
           mutationId: previous.mutationId, revision: previous.revision,
           actorSeat: playerSeatSchema.parse(previous.actorSeat), row: previous.row, col: previous.col,
           value: previous.value, isComplete: previous.isComplete, remainingLives: previous.remainingLives,
+          ...(previous.isComplete ? { completedAt: previous.createdAt.toISOString() } : {}),
         };
         return { kind: "accepted" as const, ack, committed: false };
       }
-      const prepared = prepareMove(game, command, Date.now());
+      const movedAt = new Date();
+      const prepared = prepareMove(game, command, movedAt.getTime());
       if (prepared.kind !== "accepted") return { kind: prepared.kind };
       const { board, isComplete, remainingLives } = prepared;
       const revision = game.revision + 1;
-      await tx.game.update({ where: { id }, data: { board, revision, isComplete, remainingLives } });
+      await tx.game.update({ where: { id }, data: { board, revision, isComplete, remainingLives, updatedAt: movedAt } });
       await tx.gameMove.create({ data: {
         gameId: id, mutationId: command.mutationId, actorSeat: seat,
         row: command.row, col: command.col, value: command.value,
-        expectedValue: command.expectedValue, revision, isComplete, remainingLives,
+        expectedValue: command.expectedValue, revision, isComplete, remainingLives, createdAt: movedAt,
       } });
       const ack: CellMoveAck = {
         mutationId: command.mutationId, revision, actorSeat: seat,
         row: command.row, col: command.col, value: command.value, isComplete, remainingLives,
+        ...(isComplete ? { completedAt: movedAt.toISOString() } : {}),
       };
       return { kind: "accepted" as const, ack, committed: true };
     });
   },
 
-  async saveBoard(id: string, board: Board, isComplete: boolean) {
-    const game = await prisma.game.update({
-      where: { id },
-      data: { board, isComplete },
+  async saveBoard(id: string, board: Board, isComplete: boolean, revision: number) {
+    const [game] = await prisma.game.updateManyAndReturn({
+      where: { id, mode: "solo", revision },
+      data: { board, isComplete, revision: { increment: 1 } },
     });
-    return parseGameRecord(game);
+    return game ? parseGameRecord(game) : null;
   },
 };

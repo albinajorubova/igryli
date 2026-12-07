@@ -10,6 +10,7 @@ import {
   duoCheckRequestSchema,
   gameDtoSchema,
   gameSnapshotSchema,
+  joinCredentialResponseSchema,
   joinGameRequestSchema,
   joinGameResponseSchema,
   roomSnapshotSchema,
@@ -30,6 +31,7 @@ const game = {
   puzzle: PUZZLE,
   board: PUZZLE,
   difficulty: "easy",
+  revision: 0,
   isComplete: false,
   createdAt: joinedAt,
   updatedAt: joinedAt,
@@ -60,6 +62,10 @@ test("creation contracts default to solo and accept duo mode", () => {
 test("joining and room snapshots express one or two distinct seats without exposing secrets", () => {
   assert.equal(joinGameRequestSchema.safeParse({ inviteToken }).success, true);
   assert.equal(joinGameRequestSchema.safeParse({ inviteToken: "short" }).success, false);
+  assert.equal(joinGameRequestSchema.safeParse({ inviteToken, intent: "prepare" }).success, true);
+  assert.equal(joinGameRequestSchema.safeParse({ inviteToken, intent: "confirm" }).success, true);
+  assert.equal(joinCredentialResponseSchema.safeParse({ playerCredential: credential }).success, true);
+  assert.equal(joinCredentialResponseSchema.safeParse({ playerCredential: credential, snapshot: room }).success, false);
   assert.equal(joinGameResponseSchema.safeParse({ snapshot: room, playerCredential: credential }).success, true);
   assert.equal(joinGameResponseSchema.safeParse({ snapshot: room }).success, true);
   assert.equal(roomSnapshotSchema.safeParse({ ...room, players: [...room.players, { seat: 1, joinedAt }] }).success, false);

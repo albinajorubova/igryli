@@ -1,11 +1,10 @@
 import axios from "axios";
 import { ref, type Ref } from "vue";
-import { staleCellResponseSchema, type CellMoveAck, type CellMoveCommand, type CellValue, type PlayerSeat, type Position, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
+import { applyCommittedCell, staleCellResponseSchema, type CellMoveAck, type CellMoveCommand, type CellValue, type PlayerSeat, type Position, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import type { MessageTone } from "./check-result-message";
 import { roomCredential } from "./room-credential";
 import { RoomLive, permanentRoomFailure, type RoomConnectionState } from "./room-live";
-import { applyCommittedCell } from "./room-revision";
 
 type RoomSessionOptions = {
   room: Ref<RoomSnapshot | null>;
@@ -75,7 +74,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
       if (applied.kind === "gap") void resync(event.revision);
       else if (applied.kind === "applied") setRoom(applied.room);
     } else if (event.type === "game.completed") {
-      if (event.revision === room.value.revision) setRoom({ ...room.value, isComplete: true });
+      if (event.revision === room.value.revision) setRoom({ ...room.value, isComplete: true, updatedAt: event.completedAt });
       else if (event.revision > room.value.revision) void resync(event.revision);
     } else {
       connectedSeats.value = event.connected
