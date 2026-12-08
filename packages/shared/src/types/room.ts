@@ -103,6 +103,12 @@ export const errorCodeSchema = z.enum([
   "full_board_write_forbidden",
   "invalid_ticket",
   "transport_unavailable",
+  "account_session_required",
+  "email_login_unavailable",
+  "invalid_login_code",
+  "local_login_requires_test_email",
+  "login_code_cooldown",
+  "username_taken",
   "internal_error",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;

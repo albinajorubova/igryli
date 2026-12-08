@@ -7,6 +7,31 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Account {
+  id          String           @id @default(cuid())
+  email       String           @unique
+  username    String?          @unique
+  displayName String?
+  sessions    AccountSession[]
+}
+
+model LoginCode {
+  email       String   @id
+  codeHash    String
+  expiresAt   DateTime
+  resendAfter DateTime
+  attempts    Int
+}
+
+model AccountSession {
+  tokenHash String   @id
+  accountId String
+  expiresAt DateTime
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+}
+
 model Game {
   id          String    @id @default(cuid())
   puzzle      Json

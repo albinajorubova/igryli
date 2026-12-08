@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AxiosError, type AxiosResponse } from "axios";
+import { useAccount } from "@/features/account/model/use-account";
+import { currentApiOrigin, http } from "@/shared/api/http";
+
+test("web account sends a code, restores the session, saves names and logs out", async (t) => {
+  const adapter = http.defaults.adapter;
+  t.after(() => { http.defaults.adapter = adapter; });
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  const email = "player@example.com";
+  const token = "x".repeat(43);
+  const expiresAt = "2027-01-01T00:00:00.000Z";
+  let profile = { id: "player", email, username: "", displayName: "" };
+  let deliveryUnavailable = true;
+  let sent = 0;
+  let expired = false;
+  http.defaults.adapter = async (config) => {
+    const response = (data?: unknown, status = 200): AxiosResponse => ({ config, data, status, statusText: "", headers: {} });
+    const fail = (error: string, status: number) => { throw new AxiosError(error, undefined, config, undefined, response({ error }, status)); };
+    if (config.url === "/api/account/login-code") {
+      assert.deepEqual(JSON.parse(config.data), { email });
+      assert.equal(config.headers.get("Authorization"), undefined);
+      if (deliveryUnavailable) return fail("email_login_unavailable", 503);
+      sent++;
+      return response(undefined, 204);
+    }
+    if (config.url === "/api/account/login") {
+      const { code } = JSON.parse(config.data);
+      assert.deepEqual(JSON.parse(config.data), { email, code });
+      if (code !== "01234567") return fail("invalid_login_code", 401);
+      return response({ account: { ...profile, username: null, displayName: null }, token, expiresAt });
+    }
+    assert.equal(config.headers.get("Authorization"), `Bearer ${token}`);
+    if (config.url === "/api/account/logout") return response(undefined, 204);
+    assert.equal(config.url, "/api/account");
+    if (expired) return fail("account_session_required", 401);
+    if (config.method === "patch") {
+      const update = JSON.parse(config.data);
+      if (update.username === "taken") return fail("username_taken", 409);
+      profile = { ...profile, ...update };
+    }
+    return response(profile);
+  };
+
+  const first = useAccount(storage);
+  first.email.value = "bad";
+  await first.requestCode();
+  assert.match(first.error.value, /действительный email/);
+  first.email.value = "Player@Example.com";
+  await first.requestCode();
+  assert.match(first.error.value, /недоступна/);
+  assert.equal(first.sentTo.value, "");
+  deliveryUnavailable = false;
+  await first.requestCode();
+  assert.equal(first.sentTo.value, email);
+  assert.equal(sent, 1);
+  first.code.value = "00000000";
+  await first.login();
+  assert.match(first.error.value, /Код неверный/);
+  first.code.value = "01234567";
+  await first.login();
+  assert.equal(first.account.value?.email, email);
+  assert.equal(values.get(`sudoku:account:${currentApiOrigin}`), token);
+  first.username.value = " Player_One ";
+  first.displayName.value = " Игрок ";
+  assert.equal(await first.save(), true);
+  assert.equal(first.account.value?.username, "player_one");
+  assert.equal(first.account.value?.displayName, "Игрок");
+  first.username.value = "taken";
+  assert.equal(await first.save(), undefined);
+  assert.match(first.error.value, /уже занято/);
+  assert.equal(first.account.value?.username, "player_one");
+
+  const reloaded = useAccount(storage);
+  await reloaded.restore();
+  assert.deepEqual(reloaded.account.value, first.account.value);
+  await reloaded.logout();
+  assert.equal(reloaded.account.value, null);
+  assert.equal(values.size, 0);
+
+  values.set(`sudoku:account:${currentApiOrigin}`, token);
+  expired = true;
+  const stale = useAccount(storage);
+  await stale.restore();
+  assert.match(stale.error.value, /Сессия истекла/);
+  assert.equal(values.size, 0);
+});

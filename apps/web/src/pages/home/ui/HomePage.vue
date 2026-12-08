@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import AccountAccess from "@/features/account/ui/AccountAccess.vue";
 import GameSettings from "@/features/start-game/ui/GameSettings.vue";
 import JoinRoom from "@/features/join-room/ui/JoinRoom.vue";
 import s from "./HomePage.module.scss";
-
 </script>
 
 <template>
@@ -13,6 +13,7 @@ import s from "./HomePage.module.scss";
       <p :class="s.text">
         Выберите сложность и свой ритм. Цифры не должны повторяться в строке, столбце и квадрате 3×3.
       </p>
+      <AccountAccess />
     </div>
 
     <div :class="s.modes" aria-label="Режим игры">

@@ -4,6 +4,8 @@
 
 Android-клиент на Expo находится в [`apps/mobile`](./apps/mobile). Он использует тот же API и правила из `packages/shared`.
 
+Новые пользовательские функции добавляем и проверяем в вебе и Android в рамках одного изменения.
+
 ## Стек
 
 - **web:** Vue 3, Vite, Pinia, Vue Router, Axios, SCSS modules, FSD
@@ -26,6 +28,10 @@ pnpm dev
 - API: http://localhost:3001
 
 В веб-версии адрес API можно сменить через **⚙ Настройки → Адрес сервера**. Настройка сохраняется в браузере. Для другого HTTPS-адреса API сервер должен разрешать источник веб-страницы через `CORS_ORIGIN`.
+
+Для проверки входа по коду через API задайте в `apps/api/.env` ключ `RESEND_API_KEY`, адрес отправителя на подтверждённом домене `ACCOUNT_EMAIL_FROM` и случайный `ACCOUNT_CODE_SECRET` (например, `openssl rand -hex 32`). Примените миграции и перезапустите API. Перед открытием входа в интернет ограничьте частоту запросов к `POST /api/account/login-code` по IP на прокси.
+
+Для локального входа без Resend задайте `HOST=127.0.0.1`, `ACCOUNT_EMAIL_LOCAL_FILE=account-mail.log` и случайный `ACCOUNT_CODE_SECRET` в `apps/api/.env`. Запросите код с адресом `player@example.test` и откройте `apps/api/account-mail.log`. Файл содержит последний запрошенный код. Для реальных писем уберите `ACCOUNT_EMAIL_LOCAL_FILE` и настройте Resend.
 
 ## Android-разработка
 

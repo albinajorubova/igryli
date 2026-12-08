@@ -39,7 +39,7 @@ export function createHttpClient(baseUrl: string, fetcher: typeof fetch = fetch)
       });
       let data: unknown;
       try {
-        data = await response.json();
+        data = response.status === 204 ? undefined : await response.json();
       } catch {
         throw new InvalidApiResponseError();
       }

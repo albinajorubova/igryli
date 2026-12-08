@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import { config } from "./config";
 import { HttpError } from "./lib/http-error";
+import { accountRoutes } from "./modules/account/account.routes";
 import { gameRoutes } from "./modules/game/game.routes";
 import { gameService } from "./modules/game/game.service";
 import { attachRoomLive } from "./modules/game/room-live";
@@ -37,6 +38,7 @@ export async function buildApp() {
   });
 
   await app.register(gameRoutes, { prefix: "/api" });
+  await app.register(accountRoutes, { prefix: "/api" });
   attachRoomLive(app, config.CORS_ORIGIN, (id, seat) => gameService.roomSnapshot(id, seat));
 
   return app;
