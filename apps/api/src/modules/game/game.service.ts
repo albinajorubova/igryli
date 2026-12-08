@@ -20,7 +20,7 @@ import { toRoomSnapshot, toSoloSnapshot } from "./game.mapper";
 import { gameRepository } from "./game.repository";
 import type { GameRecord } from "./game.record";
 import { issueSocketTicket } from "./socket-ticket";
-import { publishRoomMove } from "./room-live";
+import { publishRoomMove, refreshRoomConnections } from "./room-live";
 
 function newToken(): string {
   return randomBytes(32).toString("base64url");
@@ -32,7 +32,7 @@ function tokenHash(token: string): string {
 
 async function authorizedSeat(game: GameRecord, credential?: string): Promise<PlayerSeat> {
   if (!credential) throw gameError(401, "unauthorized_player", "Player credential required");
-  const player = await gameRepository.findPlayer(game.id, tokenHash(credential));
+  const player = await gameRepository.findPlayer(game.roomId ?? game.id, tokenHash(credential));
   if (player?.seat !== 1 && player?.seat !== 2) {
     throw gameError(401, "unauthorized_player", "Invalid player credential");
   }
@@ -42,16 +42,28 @@ async function authorizedSeat(game: GameRecord, credential?: string): Promise<Pl
 async function snapshot(game: GameRecord, seat: PlayerSeat) {
   // Joining can update the room after the final move.
   const [players, completedAt] = await Promise.all([
-    gameRepository.findPlayers(game.id),
+    gameRepository.findPlayers(game.roomId ?? game.id),
     game.isComplete ? game.completedAt ?? gameRepository.findCompletionTime(game.id, game.revision) : undefined,
   ]);
   return toRoomSnapshot(game, players, seat, completedAt);
 }
 
-async function invitedGame(id: string, inviteHash: string): Promise<GameRecord> {
+async function invitedRoom(id: string, inviteHash: string) {
+  const room = await gameRepository.findRoom(id);
+  if (!room) {
+    if (await gameRepository.findById(id)) throw gameError(403, "invalid_invite", "Invalid invite");
+    throw notFound("Game");
+  }
+  if (room.inviteTokenHash !== inviteHash) throw gameError(403, "invalid_invite", "Invalid invite");
+  return room;
+}
+
+async function getGame(id: string, history = false) {
   const game = await gameRepository.findById(id);
-  if (!game) throw notFound("Game");
-  if (game.mode !== "duo" || game.inviteTokenHash !== inviteHash) throw gameError(403, "invalid_invite", "Invalid invite");
+  if (!history && (!game || game.roomId === id)) {
+    const room = await gameRepository.findRoom(id);
+    if (room?.currentGameId && room.currentGameId !== id) return gameRepository.findById(room.currentGameId);
+  }
   return game;
 }
 
@@ -70,7 +82,7 @@ async function createFromPuzzle(puzzle: Puzzle, settings: GameSettings, mode: Se
 
 export const gameService = {
   async roomSnapshot(id: string, seat: PlayerSeat) {
-    const game = await gameRepository.findById(id);
+    const game = await getGame(id);
     if (!game || game.mode !== "duo") throw notFound("Game");
     return snapshot(game, seat);
   },
@@ -83,20 +95,28 @@ export const gameService = {
   async replay(id: string, credential?: string, accountId?: string) {
     const original = await gameRepository.findById(id);
     if (!original) throw notFound("Game");
-    if (original.mode === "duo") await authorizedSeat(original, credential);
+    const seat = original.mode === "duo" ? await authorizedSeat(original, credential) : undefined;
     if (!original.isComplete) throw gameError(409, "game_not_complete", "Finish the game before replaying it");
     const settings = original.settings ?? gameSettingsSchema.parse({ difficulty: original.difficulty });
+    if (seat) {
+      if (!original.roomId) throw notFound("Game");
+      const replay = await gameRepository.replayInRoom(original.roomId, original, settings);
+      if (!replay) throw notFound("Game");
+      if (replay.created) refreshRoomConnections(original.roomId);
+      return { snapshot: await snapshot(replay.game, seat) };
+    }
     return createFromPuzzle(original, settings, original.mode, true, accountId);
   },
 
   async linkToAccount(id: string, credential: string, accountId: string): Promise<void> {
-    const result = await gameRepository.linkPlayer(id, tokenHash(credential), accountId);
+    const game = await gameRepository.findById(id);
+    const result = await gameRepository.linkPlayer(game?.roomId ?? id, tokenHash(credential), accountId);
     if (result === "forbidden") throw gameError(403, "game_link_forbidden", "Valid player credential required");
     if (result === "conflict") throw gameError(409, "game_already_linked", "Game seat or account is already linked");
   },
 
-  async getById(id: string, credential?: string) {
-    const game = await gameRepository.findById(id);
+  async getById(id: string, credential?: string, history = false) {
+    const game = await getGame(id, history);
     if (!game) {
       throw notFound("Game");
     }
@@ -105,30 +125,30 @@ export const gameService = {
   },
 
   async prepareJoin(id: string, inviteToken: string) {
-    const game = await invitedGame(id, tokenHash(inviteToken));
-    if (game.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
+    const room = await invitedRoom(id, tokenHash(inviteToken));
+    if (room.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
     return { playerCredential: newToken() };
   },
 
   async join(id: string, inviteToken: string, credential?: string, confirm = false) {
     const inviteHash = tokenHash(inviteToken);
-    const game = await invitedGame(id, inviteHash);
+    const room = await invitedRoom(id, inviteHash);
     const credentialHash = credential ? tokenHash(credential) : undefined;
     if (credentialHash) {
       const player = await gameRepository.findPlayer(id, credentialHash);
       if (player?.seat === 1 || player?.seat === 2) {
-        return { snapshot: await snapshot(game, player.seat), created: false };
+        return { snapshot: await gameService.roomSnapshot(id, player.seat), created: false };
       }
     }
     const playerCredential = confirm ? credential : newToken();
     if (!playerCredential) throw gameError(401, "unauthorized_player", "Player credential required");
-    if (game.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
+    if (room.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
     const claimHash = tokenHash(playerCredential);
     const claimed = await gameRepository.claimSecondSeat(id, inviteHash, claimHash);
     if (!claimed && (!confirm || (await gameRepository.findPlayer(id, claimHash))?.seat !== 2)) {
       throw gameError(409, "room_full", "Room is full");
     }
-    return { snapshot: await snapshot(game, 2), created: claimed, ...(confirm ? {} : { playerCredential }) };
+    return { snapshot: await gameService.roomSnapshot(id, 2), created: claimed, ...(confirm ? {} : { playerCredential }) };
   },
 
   async move(id: string, command: CellMoveCommand, credential?: string) {
@@ -139,7 +159,7 @@ export const gameService = {
     const result = await gameRepository.applyMove(id, seat, command);
     switch (result.kind) {
       case "accepted":
-        if (result.committed) publishRoomMove(id, result.ack);
+        if (result.committed) publishRoomMove(game.roomId ?? id, result.ack, id);
         return result.ack;
       case "missing": throw notFound("Game");
       case "reused": throw gameError(409, "mutation_id_reused", "Mutation ID was already used");
@@ -156,7 +176,7 @@ export const gameService = {
   },
 
   async socketTicket(id: string, credential?: string) {
-    const game = await gameRepository.findById(id);
+    const game = await getGame(id);
     if (!game) throw notFound("Game");
     if (game.mode !== "duo") throw badRequest("Socket tickets require a room");
     return issueSocketTicket(id, await authorizedSeat(game, credential));

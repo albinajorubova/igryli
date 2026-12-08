@@ -5,7 +5,8 @@ import type { FastifyInstance } from "fastify";
 import type { CellMoveAck, PlayerSeat, RoomSnapshot, SocketEvent } from "@sudoku/shared";
 import { consumeSocketTicket } from "./socket-ticket";
 
-type Peer = { socket: Socket; seat: PlayerSeat; ready: boolean; queued: SocketEvent[]; input: Buffer };
+type RoomEvent = { event: SocketEvent; gameId?: string };
+type Peer = { socket: Socket; seat: PlayerSeat; gameId?: string; queued: RoomEvent[]; input: Buffer };
 const rooms = new Map<string, Set<Peer>>();
 const maxFrameBytes = 1024;
 const maxQueuedEvents = 128;
@@ -28,21 +29,21 @@ function writeFrame(socket: Socket, opcode: number, payload: Buffer): boolean {
   return true;
 }
 
-function send(peer: Peer, event: SocketEvent): void {
+function send(peer: Peer, message: RoomEvent): void {
   if (peer.socket.destroyed) return;
-  if (!peer.ready) {
+  if (!peer.gameId) {
     if (peer.queued.length >= maxQueuedEvents) {
       peer.socket.destroy();
       return;
     }
-    peer.queued.push(event);
-  } else {
-    writeFrame(peer.socket, 1, Buffer.from(JSON.stringify(event)));
+    peer.queued.push(message);
+  } else if (!message.gameId || message.gameId === peer.gameId) {
+    writeFrame(peer.socket, 1, Buffer.from(JSON.stringify(message.event)));
   }
 }
 
-function publish(gameId: string, event: SocketEvent): void {
-  for (const peer of rooms.get(gameId) ?? []) send(peer, event);
+function publish(roomId: string, event: SocketEvent, gameId?: string): void {
+  for (const peer of rooms.get(roomId) ?? []) send(peer, { event, gameId });
 }
 
 function connectedSeats(gameId: string): PlayerSeat[] {
@@ -62,11 +63,15 @@ function allowedOrigin(requestOrigin: string | undefined, webOrigin: string, hos
   }
 }
 
-export function publishRoomMove(gameId: string, ack: CellMoveAck): void {
-  publish(gameId, { type: "cell.changed", ...ack });
+export function publishRoomMove(roomId: string, ack: CellMoveAck, gameId = roomId): void {
+  publish(roomId, { type: "cell.changed", ...ack }, gameId);
   if (ack.isComplete && ack.completedAt) {
-    publish(gameId, { type: "game.completed", revision: ack.revision, actorSeat: ack.actorSeat, completedAt: ack.completedAt });
+    publish(roomId, { type: "game.completed", revision: ack.revision, actorSeat: ack.actorSeat, completedAt: ack.completedAt }, gameId);
   }
+}
+
+export function refreshRoomConnections(roomId: string): void {
+  for (const peer of rooms.get(roomId) ?? []) peer.socket.destroy();
 }
 
 function reject(socket: Socket, status: number, reason: string): void {
@@ -112,7 +117,7 @@ function readFrames(peer: Peer, chunk: Buffer): void {
 export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot: (id: string, seat: PlayerSeat) => Promise<RoomSnapshot>, heartbeatMs = 10_000): void {
   const peers = new Set<Peer>();
   const heartbeat = setInterval(() => {
-    for (const peer of peers) if (peer.ready) send(peer, { type: "room.heartbeat" });
+    for (const peer of peers) if (peer.gameId) send(peer, { event: { type: "room.heartbeat" } });
   }, heartbeatMs);
   heartbeat.unref();
   const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
@@ -135,7 +140,7 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: sudoku.v1\r\n\r\n`);
     socket.setKeepAlive(true);
-    const peer: Peer = { socket, seat, ready: false, queued: [], input: Buffer.alloc(0) };
+    const peer: Peer = { socket, seat, queued: [], input: Buffer.alloc(0) };
     const room = rooms.get(id) ?? new Set<Peer>();
     const wasConnected = [...room].some((member) => member.seat === seat);
     room.add(peer);
@@ -156,7 +161,7 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
       if (socket.destroyed) return;
       const event = { type: "room.snapshot", snapshot, connectedSeats: connectedSeats(id) };
       if (!writeFrame(socket, 1, Buffer.from(JSON.stringify(event)))) return;
-      peer.ready = true;
+      peer.gameId = snapshot.id;
       for (const event of peer.queued) send(peer, event);
       peer.queued = [];
       if (!wasConnected && !socket.destroyed) publish(id, { type: "player.presence", seat, connected: true });

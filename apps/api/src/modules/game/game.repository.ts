@@ -20,19 +20,34 @@ export const gameRepository = {
   },
 
   async createDuo(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash: string, inviteTokenHash: string, accountId?: string) {
-    const game = await prisma.game.create({
-      data: {
-        puzzle: input.puzzle,
-        solution: input.solution,
-        board: input.puzzle,
-        difficulty: input.difficulty,
-        settings,
-        mode: "duo",
-        inviteTokenHash,
-        players: { create: { seat: 1, credentialHash, accountId } },
-      },
+    const game = await prisma.$transaction(async (tx) => {
+      const room = await tx.room.create({ data: {
+        inviteTokenHash, players: { create: { seat: 1, credentialHash, accountId } },
+      } });
+      return tx.game.create({ data: {
+        id: room.id, puzzle: input.puzzle, solution: input.solution, board: input.puzzle,
+        difficulty: input.difficulty, settings, mode: "duo",
+        room: { connect: { id: room.id } }, currentInRoom: { connect: { id: room.id } },
+      } });
     });
     return parseGameRecord(game);
+  },
+
+  async findRoom(id: string) {
+    return prisma.room.findUnique({ where: { id } });
+  },
+
+  async replayInRoom(roomId: string, original: { id: string; puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Room" WHERE id = ${roomId} FOR UPDATE`;
+      const room = await tx.room.findUnique({ where: { id: roomId }, include: { currentGame: true } });
+      if (!room?.currentGame) return null;
+      if (room.currentGame.id !== original.id) return { game: parseGameRecord(room.currentGame), created: false };
+      const { puzzle, solution, difficulty } = original;
+      const game = await tx.game.create({ data: { puzzle, solution, difficulty, settings, roomId, mode: "duo", board: puzzle } });
+      await tx.room.update({ where: { id: roomId }, data: { currentGameId: game.id } });
+      return { game: parseGameRecord(game), created: true };
+    });
   },
 
   async findById(id: string) {
@@ -40,14 +55,14 @@ export const gameRepository = {
     return game ? parseGameRecord(game) : null;
   },
 
-  async findPlayer(gameId: string, credentialHash: string) {
-    return prisma.gamePlayer.findFirst({ where: { gameId, credentialHash } });
+  async findPlayer(scopeId: string, credentialHash: string) {
+    return prisma.gamePlayer.findFirst({ where: { OR: [{ gameId: scopeId }, { roomId: scopeId }], credentialHash } });
   },
 
-  async linkPlayer(gameId: string, credentialHash: string, accountId: string) {
+  async linkPlayer(scopeId: string, credentialHash: string, accountId: string) {
     try {
       const { count } = await prisma.gamePlayer.updateMany({
-        where: { gameId, credentialHash, OR: [{ accountId: null }, { accountId }] },
+        where: { credentialHash, AND: [{ OR: [{ gameId: scopeId }, { roomId: scopeId }] }, { OR: [{ accountId: null }, { accountId }] }] },
         data: { accountId },
       });
       if (count) return "linked";
@@ -55,11 +70,11 @@ export const gameRepository = {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "conflict";
       throw error;
     }
-    return await gameRepository.findPlayer(gameId, credentialHash) ? "conflict" : "forbidden";
+    return await gameRepository.findPlayer(scopeId, credentialHash) ? "conflict" : "forbidden";
   },
 
-  async findPlayers(gameId: string) {
-    return prisma.gamePlayer.findMany({ where: { gameId }, orderBy: { seat: "asc" } });
+  async findPlayers(scopeId: string) {
+    return prisma.gamePlayer.findMany({ where: { OR: [{ gameId: scopeId }, { roomId: scopeId }] }, orderBy: { seat: "asc" } });
   },
 
   async findCompletionTime(gameId: string, revision: number) {
@@ -70,14 +85,14 @@ export const gameRepository = {
     return move?.createdAt;
   },
 
-  async claimSecondSeat(gameId: string, inviteTokenHash: string, credentialHash: string) {
+  async claimSecondSeat(roomId: string, inviteTokenHash: string, credentialHash: string) {
     return prisma.$transaction(async (tx) => {
-      const claim = await tx.game.updateMany({
-        where: { id: gameId, mode: "duo", inviteTokenHash, inviteRedeemedAt: null },
+      const claim = await tx.room.updateMany({
+        where: { id: roomId, inviteTokenHash, inviteRedeemedAt: null },
         data: { inviteRedeemedAt: new Date() },
       });
       if (claim.count === 0) return false;
-      await tx.gamePlayer.create({ data: { gameId, seat: 2, credentialHash } });
+      await tx.gamePlayer.create({ data: { roomId, seat: 2, credentialHash } });
       return true;
     });
   },

@@ -7,7 +7,7 @@ export async function startRoom(input: GameSettings, { gameClient, storage }: Ga
 }
 
 export async function saveStartedRoom(created: DuoCreateResponse, storage: GameServices["storage"]) {
-  const id = created.snapshot.id;
+  const id = created.snapshot.roomId ?? created.snapshot.id;
   await storage.saveRoomCredential(id, created.playerCredential);
   await storage.saveRoomInvite(id, created.inviteToken);
   try {

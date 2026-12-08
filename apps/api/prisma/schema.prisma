@@ -33,6 +33,16 @@ model AccountSession {
   @@index([accountId])
 }
 
+model Room {
+  id              String       @id @default(cuid())
+  inviteTokenHash String?      @unique
+  inviteRedeemedAt DateTime?
+  currentGameId   String?      @unique
+  currentGame     Game?        @relation("CurrentRoomGame", fields: [currentGameId], references: [id], onDelete: SetNull)
+  games           Game[]       @relation("RoomGames")
+  players         GamePlayer[]
+}
+
 model Game {
   id          String    @id @default(cuid())
   puzzle      Json
@@ -43,28 +53,35 @@ model Game {
   remainingLives Int @default(3)
   mode        String    @default("solo")
   revision    Int       @default(0)
-  inviteTokenHash String? @unique
-  inviteRedeemedAt DateTime?
+  roomId      String?
+  room        Room?     @relation("RoomGames", fields: [roomId], references: [id], onDelete: SetNull)
+  currentInRoom Room?   @relation("CurrentRoomGame")
   isComplete  Boolean   @default(false)
   completedAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   players     GamePlayer[]
   moves       GameMove[]
+
+  @@index([roomId])
 }
 
 model GamePlayer {
   id             String   @id @default(cuid())
-  gameId         String
+  gameId         String?
+  roomId         String?
   seat           Int
   credentialHash String   @unique
   accountId      String?
   joinedAt       DateTime @default(now())
-  game           Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  game           Game?    @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  room           Room?    @relation(fields: [roomId], references: [id], onDelete: Cascade)
   account        Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
   @@unique([gameId, seat])
   @@unique([gameId, accountId])
+  @@unique([roomId, seat])
+  @@unique([roomId, accountId])
   @@index([accountId])
 }
 

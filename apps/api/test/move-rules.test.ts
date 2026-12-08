@@ -12,7 +12,7 @@ function room(): GameRecord {
   return {
     id: "room", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), solution: cloneBoard(SOLUTION),
     difficulty: "easy", settings: { difficulty: "easy", playMode: "lives", feedbackMode: "always", hints: false },
-    remainingLives: 3, mode: "duo", revision: 0, inviteTokenHash: null, inviteRedeemedAt: null,
+    remainingLives: 3, mode: "duo", revision: 0,
     isComplete: false, createdAt, updatedAt: createdAt,
   };
 }

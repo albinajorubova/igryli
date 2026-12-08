@@ -14,7 +14,6 @@ import { AccountAccess } from "../../src/features/account/ui/AccountAccess";
 import { ProfileSavedToast } from "../../src/features/account/ui/ProfileSavedToast";
 import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features/play-solo/model/solo-board";
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
-import { saveStartedRoom } from "../../src/features/start-game/model/start-room";
 import { saveStartedSolo } from "../../src/features/start-game/model/start-solo";
 import { ApiRequestError } from "../../src/shared/api/http";
 import { mobileWebUrl } from "../../src/shared/config/runtime";
@@ -85,6 +84,11 @@ function Game({ gameClient, storage, origin }: GameServices) {
 
   const setGame = useCallback((game: GameSnapshot) => {
     const previous = gameRef.current;
+    if (previous?.mode === "duo" && game.mode === "duo" && previous.id !== game.id) {
+      setSelected(null);
+      setLatestMove(null);
+      setMessage("");
+    }
     if (game.mode === "duo" && (previous?.id !== game.id || previous.revision !== game.revision)) setMarks(null);
     gameRef.current = game;
     setState({ status: "ready", game });
@@ -96,6 +100,10 @@ function Game({ gameClient, storage, origin }: GameServices) {
     if (!credential || current?.mode !== "duo") return;
     return socketRef.current?.resync(id, credential, Math.max(current.revision, targetRevision), (loaded) => {
       const latest = gameRef.current;
+      if (latest?.mode === "duo" && loaded.id !== latest.id) {
+        socketRef.current?.disconnect();
+        return;
+      }
       if (latest?.mode === "duo" && loaded.revision >= latest.revision) setGame(loaded);
     });
   }, [id, setGame]);
@@ -122,7 +130,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       const current = gameRef.current;
       if (current?.mode !== "duo" || event.type === "room.heartbeat") return;
       if (event.type === "room.snapshot") {
-        if (event.snapshot.revision >= current.revision) setGame(event.snapshot);
+        if (event.snapshot.id !== current.id || event.snapshot.revision >= current.revision) setGame(event.snapshot);
         setConnectedSeats(event.connectedSeats);
       } else if (event.type === "cell.changed") {
         const applied = applyCommittedCell(current, event);
@@ -274,11 +282,11 @@ function Game({ gameClient, storage, origin }: GameServices) {
     if (!room || room.settings.playMode !== "lives" || !credentialRef.current) return;
     const revision = room.revision;
     let active = true;
-    void gameClient.checkRoom(id, credentialRef.current).then((result) => {
-      if (active && gameRef.current?.mode === "duo" && gameRef.current.revision === revision) setMarks(result);
+    void gameClient.checkRoom(room.id, credentialRef.current).then((result) => {
+      if (active && gameRef.current?.id === room.id && gameRef.current.revision === revision) setMarks(result);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [id, gameClient, room?.revision, room?.settings.playMode]);
+  }, [gameClient, room?.id, room?.revision, room?.settings.playMode]);
 
   useEffect(() => {
     if (!latestMove) return;
@@ -349,22 +357,22 @@ function Game({ gameClient, storage, origin }: GameServices) {
     setMessage("");
     try {
       let ack;
-      try { ack = await gameClient.move(id, command, credential); }
+      try { ack = await gameClient.move(current.id, command, credential); }
       catch (error) {
         if (error instanceof ApiRequestError) throw error;
-        ack = await gameClient.move(id, command, credential);
+        ack = await gameClient.move(current.id, command, credential);
       }
-      if (version !== requestVersion.current) return;
+      if (version !== requestVersion.current || gameRef.current?.id !== current.id) return;
       const latest = gameRef.current;
       if (latest?.mode === "duo") {
         const applied = applyCommittedCell(latest, ack);
         if (applied.kind === "applied") setGame(applied.room);
         else if (applied.kind === "gap") await resyncRoom(ack.revision);
       }
-      if (version !== requestVersion.current) return;
+      if (version !== requestVersion.current || gameRef.current?.id !== current.id) return;
       if (ack.isComplete) setMessage("Сетка решена.");
     } catch (error) {
-      if (version !== requestVersion.current) return;
+      if (version !== requestVersion.current || gameRef.current?.id !== current.id) return;
       if (error instanceof ApiRequestError && error.code === "stale_cell" && error.snapshot) {
         const latest = gameRef.current;
         if (latest?.mode === "duo" && error.snapshot.revision >= latest.revision) setGame(error.snapshot);
@@ -395,10 +403,10 @@ function Game({ gameClient, storage, origin }: GameServices) {
     setBusy(true);
     setMessage("");
     try {
-      const result = room && credentialRef.current ? await gameClient.checkRoom(id, credentialRef.current) :
+      const result = room && credentialRef.current ? await gameClient.checkRoom(room.id, credentialRef.current) :
         solo ? await gameClient.checkSolo(id, solo.board) : null;
       if (version !== requestVersion.current || !result) return;
-      if (room && gameRef.current?.mode === "duo" && gameRef.current.revision !== room.revision) return;
+      if (room && (gameRef.current?.id !== room.id || gameRef.current.revision !== room.revision)) return;
       setMarks(settings?.playMode === "lives" || settings?.feedbackMode === "check" && settings.hints ? result : null);
       setMessage(resultMessage(result));
     } catch {
@@ -418,7 +426,11 @@ function Game({ gameClient, storage, origin }: GameServices) {
       const token = await readAccountToken(origin);
       if (version !== requestVersion.current) return;
       const created = await gameClient.replay(game.id, room ? credentialRef.current ?? undefined : undefined, token);
-      const result = await ("inviteToken" in created ? saveStartedRoom(created, storage) : saveStartedSolo(created, storage));
+      if (!("playerCredential" in created)) {
+        if (version === requestVersion.current) await load();
+        return;
+      }
+      const result = await saveStartedSolo(created, storage);
       if (version === requestVersion.current) router.push({ pathname: "/game/[id]",
         params: { id: result.id, ...(result.savedForResume ? {} : { unsaved: "1" }) } });
     } catch (error) {

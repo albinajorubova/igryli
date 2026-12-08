@@ -38,10 +38,17 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     resyncing = true;
     roomConnection.value = "syncing";
     const id = room.value.id;
+    const roomId = room.value.roomId ?? id;
     const epoch = currentEpoch();
     try {
-      const loaded = await gameApi.get(id, roomCredential(id) ?? undefined);
+      const loaded = await gameApi.get(roomId, roomCredential(roomId) ?? undefined);
       if (epoch === currentEpoch() && loaded.mode === "duo" && room.value?.id === id) {
+        if (loaded.id !== id) {
+          targetRoomRevision = 0;
+          live?.reconnect();
+          setRoom(loaded);
+          return;
+        }
         if (loaded.revision >= room.value.revision) setRoom(loaded);
         if (room.value.revision < targetRoomRevision) live?.reconnect();
         else if (live && roomConnection.value === "syncing") roomConnection.value = "ready";
@@ -66,7 +73,9 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     if (!room.value) return;
     if (event.type === "room.heartbeat") return;
     if (event.type === "room.snapshot") {
-      if (event.snapshot.revision >= room.value.revision) setRoom(event.snapshot);
+      const changed = event.snapshot.id !== room.value.id;
+      if (changed) targetRoomRevision = 0;
+      if (changed || event.snapshot.revision >= room.value.revision) setRoom(event.snapshot);
       connectedSeats.value = event.connectedSeats;
       if (room.value.revision < targetRoomRevision) void resync(targetRoomRevision);
     } else if (event.type === "cell.changed") {
@@ -105,7 +114,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
 
   async function setValue(currentRoom: RoomSnapshot, position: Position, value: CellValue): Promise<void> {
     const epoch = currentEpoch();
-    const credential = roomCredential(currentRoom.id);
+    const credential = roomCredential(currentRoom.roomId ?? currentRoom.id);
     if (!credential) return;
     const command: CellMoveCommand = {
       ...position, value, expectedValue: currentRoom.board[position.row][position.col], mutationId: crypto.randomUUID(),

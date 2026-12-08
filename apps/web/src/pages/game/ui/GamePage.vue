@@ -12,7 +12,7 @@ import s from "./GamePage.module.scss";
 
 const { store, loadGame, reloadSaved, replayGame, replaying, replayError } = useGamePage();
 const inviteLink = computed(() => store.room?.selfSeat === 1 && !store.room.isComplete && store.room.players.length === 1
-  ? roomInviteLink(store.room.id) : null);
+  ? roomInviteLink(store.room.roomId ?? store.room.id) : null);
 const inviteInput = ref<HTMLInputElement | null>(null);
 const copyStatus = ref("");
 

@@ -8,6 +8,28 @@ import { http } from "@/shared/api/http";
 import { createRoomStore, credential, deferred, FakeSocket, mockRoomApi, nextTurn, room,
   setupRoomBrowser, ticket } from "./support/room-live";
 
+test("a new game in the same room resets the displayed revision and uses the existing key", async (t) => {
+  setupRoomBrowser(t);
+  const source = { ...room, roomId: room.id, revision: 9, isComplete: true };
+  const next = { ...room, id: "new-game", roomId: room.id };
+  mockRoomApi(t, async () => source);
+  t.mock.method(gameApi, "move", async (id: string, command: CellMoveCommand, token: string) => {
+    assert.equal(id, next.id);
+    assert.equal(token, credential);
+    return { ...command, actorSeat: 1 as const, revision: 1, isComplete: false };
+  });
+  const store = createRoomStore(t);
+  await store.load(room.id);
+  await nextTurn();
+  const socket = FakeSocket.instances[0];
+  socket.emit({ type: "room.snapshot", snapshot: source, connectedSeats: [1, 2] });
+  socket.emit({ type: "room.snapshot", snapshot: next, connectedSeats: [1, 2] });
+  assert.equal(store.room?.revision, 0);
+  store.select({ row: 0, col: 0 });
+  await store.setValue(5);
+  assert.equal(store.room?.board[0][0], 5);
+});
+
 test("room edits wait for a snapshot, apply remote moves and resync on a revision gap", async (t) => {
   setupRoomBrowser(t);
   let persisted = room;

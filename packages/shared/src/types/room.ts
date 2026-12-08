@@ -24,6 +24,7 @@ export type SoloSnapshot = z.infer<typeof soloSnapshotSchema>;
 
 export const roomSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("duo"),
+  roomId: z.string().min(1).optional(),
   settings: gameSettingsSchema,
   remainingLives: z.number().int().min(0).max(MAX_LIVES),
   selfSeat: playerSeatSchema,
@@ -60,7 +61,8 @@ export const soloCreateResponseSchema = z.object({
 }).strict();
 export type SoloCreateResponse = z.infer<typeof soloCreateResponseSchema>;
 export const replayGameRequestSchema = z.object({ playerCredential: privateTokenSchema.optional() }).strict();
-export const replayGameResponseSchema = z.union([soloCreateResponseSchema, duoCreateResponseSchema]);
+export const replayGameResponseSchema = z.union([soloCreateResponseSchema, z.object({ snapshot: roomSnapshotSchema }).strict()]);
+export const gameViewRequestSchema = z.object({ history: z.literal("1").optional() }).strict();
 export const createGameResponseSchema = z.union([soloSnapshotSchema, soloCreateResponseSchema, duoCreateResponseSchema]);
 export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
-import { cloneBoard, duoCreateResponseSchema, gameSettingsSchema, soloCreateResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
+import { cloneBoard, gameSettingsSchema, replayGameResponseSchema, roomSnapshotSchema, soloCreateResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
@@ -14,8 +14,10 @@ test("solved games retain their board and finish time when replayed", {
 }, async (t) => {
   const app = await buildApp();
   const ids: string[] = [];
+  let roomId: string | undefined;
   t.after(async () => {
     await prisma.game.deleteMany({ where: { id: { in: ids } } });
+    if (roomId) await prisma.room.delete({ where: { id: roomId } });
     await app.close();
     await prisma.$disconnect();
   });
@@ -54,8 +56,13 @@ test("solved games retain their board and finish time when replayed", {
   const board = cloneBoard(SOLUTION);
   board[0][0] = 0;
   const key = randomBytes(32).toString("base64url");
-  const room = await prisma.game.create({ data: { ...puzzleData, board, settings, mode: "duo", remainingLives: 1,
-    players: { create: { seat: 1, credentialHash: createHash("sha256").update(key).digest("hex") } },
+  const friendKey = randomBytes(32).toString("base64url");
+  const wrapper = await prisma.room.create({ data: {
+    players: { create: [key, friendKey].map((token, index) => ({ seat: index + 1, credentialHash: createHash("sha256").update(token).digest("hex") })) },
+  } });
+  roomId = wrapper.id;
+  const room = await prisma.game.create({ data: { ...puzzleData, id: wrapper.id, board, settings, mode: "duo", remainingLives: 1,
+    room: { connect: { id: wrapper.id } }, currentInRoom: { connect: { id: wrapper.id } },
   } });
   ids.push(room.id);
   const move = await app.inject({
@@ -64,12 +71,38 @@ test("solved games retain their board and finish time when replayed", {
   });
   assert.equal(move.statusCode, 200);
   assert.equal((await replay(room.id)).statusCode, 401);
-  const replayedRoom = duoCreateResponseSchema.parse((await replay(room.id, key)).json());
-  ids.push(replayedRoom.snapshot.id);
-  assert.notEqual(replayedRoom.playerCredential, key);
-  assert.deepEqual(replayedRoom.snapshot.board, PUZZLE);
-  assert.equal(replayedRoom.snapshot.remainingLives, 3);
-  assert.equal(replayedRoom.snapshot.players.length, 1);
+  const repeats = await Promise.all([replay(room.id, key), replay(room.id, friendKey)]);
+  assert.deepEqual(repeats.map(({ statusCode }) => statusCode), [201, 201]);
+  const [first, second] = repeats.map((response) => replayGameResponseSchema.parse(response.json()));
+  ids.push(first.snapshot.id);
+  const replayedRoom = roomSnapshotSchema.parse(first.snapshot);
+  assert.notEqual(replayedRoom.id, room.id);
+  assert.equal(replayedRoom.roomId, wrapper.id);
+  assert.equal(second.snapshot.id, replayedRoom.id);
+  assert.equal(Object.hasOwn(first, "inviteToken"), false);
+  assert.equal(Object.hasOwn(first, "playerCredential"), false);
+  assert.deepEqual(replayedRoom.board, PUZZLE);
+  assert.equal(replayedRoom.remainingLives, 3);
+  assert.equal(replayedRoom.players.length, 2);
+  assert.equal(await prisma.game.count({ where: { roomId: wrapper.id } }), 2);
+  for (const [index, token] of [key, friendKey].entries()) {
+    const active = await app.inject({ url: `/api/games/${wrapper.id}`, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(active.json().id, replayedRoom.id);
+    assert.equal(active.json().selfSeat, index + 1);
+  }
+  const history = await app.inject({ url: `/api/games/${room.id}?history=1`, headers: { authorization: `Bearer ${friendKey}` } });
+  assert.equal(history.json().id, room.id);
+  assert.deepEqual(history.json().board, SOLUTION);
+  const lateMove = await app.inject({
+    method: "PATCH", url: `/api/games/${room.id}/cells`, headers: { authorization: `Bearer ${friendKey}` },
+    payload: { row: 0, col: 0, value: 0, expectedValue: 5, mutationId: randomUUID() },
+  });
+  assert.equal(lateMove.json().error, "game_complete");
+  const nextMove = await app.inject({
+    method: "PATCH", url: `/api/games/${replayedRoom.id}/cells`, headers: { authorization: `Bearer ${friendKey}` },
+    payload: { row: 0, col: 0, value: 5, expectedValue: 0, mutationId: randomUUID() },
+  });
+  assert.equal(nextMove.statusCode, 200);
   const finishedRoom = await prisma.game.findUniqueOrThrow({ where: { id: room.id } });
   assert.equal(finishedRoom.completedAt?.toISOString(), move.json().completedAt);
   assert.equal(finishedRoom.remainingLives, 1);

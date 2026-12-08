@@ -21,8 +21,6 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
     revision: 0,
     remainingLives: 3,
     settings: null,
-    inviteTokenHash: null,
-    inviteRedeemedAt: null,
     isComplete: false,
     createdAt: new Date("2026-11-18T12:00:00.000Z"),
     updatedAt: new Date("2026-11-18T12:00:00.000Z"),

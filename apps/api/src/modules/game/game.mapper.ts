@@ -28,6 +28,7 @@ export function toRoomSnapshot(
   return {
     ...toGameDto(game, completedAt),
     mode: "duo",
+    ...(game.roomId ? { roomId: game.roomId } : {}),
     settings: game.settings ?? gameSettingsSchema.parse({ difficulty: game.difficulty }),
     remainingLives: game.remainingLives,
     selfSeat,

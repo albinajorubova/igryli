@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, joinGameRequestSchema, replayGameRequestSchema, replayGameResponseSchema, saveGameBodySchema } from "@sudoku/shared";
+import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, gameViewRequestSchema, joinGameRequestSchema, replayGameRequestSchema, replayGameResponseSchema, saveGameBodySchema } from "@sudoku/shared";
 import { z } from "zod";
 import { accountService } from "../account/account.service";
 import { gameService } from "./game.service";
@@ -37,7 +37,8 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/games/:id", async (request) => {
     const { id } = idParamsSchema.parse(request.params);
-    return gameService.getById(id, bearer(request.headers.authorization));
+    const { history } = gameViewRequestSchema.parse(request.query);
+    return gameService.getById(id, bearer(request.headers.authorization), history === "1");
   });
 
   app.post("/games/:id/join", async (request, reply) => {

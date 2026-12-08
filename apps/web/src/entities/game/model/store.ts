@@ -65,6 +65,11 @@ export const useGameStore = defineStore("game", () => {
     !saveError.value && !checking.value && !resetting.value);
 
   function setRoom(snapshot: RoomSnapshot): void {
+    if (room.value && room.value.id !== snapshot.id) {
+      selected.value = null;
+      checking.value = false;
+      setMessage("");
+    }
     const changed = room.value?.id !== snapshot.id || room.value.revision !== snapshot.revision;
     room.value = snapshot;
     playMode.value = snapshot.settings.playMode;
@@ -79,7 +84,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function inspectRoom(id: string, revision: number): Promise<void> {
-    const credential = roomCredential(id);
+    const credential = roomCredential(room.value?.roomId ?? id);
     if (!credential) return;
     try {
       const result = await gameApi.checkRoom(id, credential);
@@ -210,22 +215,19 @@ export const useGameStore = defineStore("game", () => {
   async function startRoom(input: GameSettingsInput): Promise<string> {
     const settings = gameSettingsSchema.parse(input);
     const created = await gameApi.createDuo(settings);
-    saveRoomCredential(created.snapshot.id, created.playerCredential);
-    saveRoomInvite(created.snapshot.id, created.inviteToken);
-    return created.snapshot.id;
+    const roomId = created.snapshot.roomId ?? created.snapshot.id;
+    saveRoomCredential(roomId, created.playerCredential);
+    saveRoomInvite(roomId, created.inviteToken);
+    return roomId;
   }
 
   async function replay(): Promise<string> {
     const current = game.value;
     if (!current?.isComplete) throw new Error("Game is still in progress");
-    const created = await gameApi.replay(current.id, room.value ? roomCredential(current.id) ?? undefined : undefined);
+    const created = await gameApi.replay(current.id, room.value ? roomCredential(room.value.roomId ?? current.id) ?? undefined : undefined);
+    if (!("playerCredential" in created)) return created.snapshot.roomId ?? current.id;
     const id = created.snapshot.id;
-    if ("inviteToken" in created) {
-      saveRoomCredential(id, created.playerCredential);
-      saveRoomInvite(id, created.inviteToken);
-    } else {
-      try { saveSoloCredential(id, created.playerCredential); } catch { /* Guest play works without browser storage. */ }
-    }
+    try { saveSoloCredential(id, created.playerCredential); } catch { /* Guest play works without browser storage. */ }
     return id;
   }
 
@@ -281,7 +283,7 @@ export const useGameStore = defineStore("game", () => {
       lifeEpoch += 1;
       selected.value = null;
       status.value = "ready";
-      startRoomLive(id);
+      startRoomLive(loaded.roomId ?? id);
       return;
     }
     solo.value = loaded;
@@ -376,7 +378,7 @@ export const useGameStore = defineStore("game", () => {
       const epoch = gameEpoch;
       const revision = room.value.revision;
       try {
-        const credential = roomCredential(id);
+        const credential = roomCredential(room.value.roomId ?? id);
         if (!credential) return;
         const result = await gameApi.checkRoom(id, credential);
         if (epoch === gameEpoch && room.value?.id === id && room.value.revision === revision) {

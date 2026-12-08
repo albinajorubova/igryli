@@ -25,7 +25,9 @@ export function useGamePage() {
     replayError.value = "";
     try {
       const id = await store.replay();
-      if (route.fullPath === sourcePath) await router.push({ name: "game", params: { id } });
+      if (route.fullPath !== sourcePath) return;
+      if (id === route.params.id) await loadGame();
+      else await router.push({ name: "game", params: { id } });
     } catch (error) {
       if (route.fullPath === sourcePath) replayError.value = isAxiosError(error) && error.response?.data?.error === "account_session_required"
         ? "Сессия истекла. Откройте аккаунт и войдите снова."

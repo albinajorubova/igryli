@@ -92,6 +92,7 @@ export class RoomSocket {
         return;
       }
       onSnapshot(snapshot);
+      if (generation !== this.generation) return;
       this.resyncRevision = null;
       this.setState("ready");
     } catch {

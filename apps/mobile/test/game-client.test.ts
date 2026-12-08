@@ -58,7 +58,10 @@ test("mobile repeat sends the room key separately from the account token", async
     assert.equal(String(input), "https://api.example.test/api/games/original/replay");
     assert.deepEqual(JSON.parse(String(init?.body)), { playerCredential: roomKey });
     assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${accountToken}`);
-    return Response.json({ snapshot: { ...snapshot, id: "new-game" }, playerCredential: "z".repeat(43) }, { status: 201 });
+    return Response.json({ snapshot: { ...snapshot, id: "new-game", roomId: "original", mode: "duo",
+      settings: gameSettingsSchema.parse({ difficulty: "easy" }), selfSeat: 1, remainingLives: 3,
+      players: [{ seat: 1, joinedAt: snapshot.createdAt }],
+    } }, { status: 201 });
   });
   assert.equal((await client.replay("original", roomKey, accountToken)).snapshot.id, "new-game");
 });

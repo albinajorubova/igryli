@@ -69,7 +69,7 @@ test("linking a game requires an account and its own player key and keeps guest 
   assert.equal((await link(id, room.playerCredential, winner.token)).statusCode, 204);
   assert.equal((await link(id, guest.playerCredential, winner.token)).statusCode, 409);
   assert.equal((await link(id, guest.playerCredential, other.token)).statusCode, 204);
-  const players = await prisma.gamePlayer.findMany({ where: { gameId: id }, orderBy: { seat: "asc" } });
+  const players = await prisma.gamePlayer.findMany({ where: { roomId: id }, orderBy: { seat: "asc" } });
   assert.deepEqual(players.map(({ accountId }) => accountId), [winner.id, other.id]);
   assert.equal((await read(id, guest.playerCredential)).json().selfSeat, 2);
   assert.equal((await read(id, winner.token)).statusCode, 401);
@@ -81,7 +81,7 @@ test("linking a game requires an account and its own player key and keeps guest 
   games.push(signedRoom.snapshot.id);
   for (const [created, owner, other] of [[signedSolo, first, second], [signedRoom, second, first]] as const) {
     const createdId = created.snapshot.id;
-    const seat = await prisma.gamePlayer.findUnique({ where: { gameId_seat: { gameId: createdId, seat: 1 } } });
+    const seat = await prisma.gamePlayer.findFirst({ where: { seat: 1, OR: [{ gameId: createdId }, { roomId: createdId }] } });
     assert.equal(seat?.accountId, owner.id);
     assert.equal((await link(createdId, created.playerCredential, other.token)).statusCode, 409);
   }

@@ -6,7 +6,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import { cloneBoard, socketEventSchema, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
-import { attachRoomLive, publishRoomMove } from "../src/modules/game/room-live";
+import { attachRoomLive, publishRoomMove, refreshRoomConnections } from "../src/modules/game/room-live";
 import { issueSocketTicket } from "../src/modules/game/socket-ticket";
 
 const origin = "http://localhost:5173";
@@ -131,6 +131,32 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
   }
   second.socket.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0]));
   assert.deepEqual(await first.next("friend left"), { type: "player.presence", seat: 2, connected: false });
+});
+
+test("the same room reconnects to its new game and ignores moves from the previous game", async (t) => {
+  const app = Fastify({ logger: false });
+  let latest = room;
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...latest, selfSeat: seat }));
+  const port = Number(new URL(await app.listen({ host: "127.0.0.1", port: 0 })).port);
+  t.after(() => app.close());
+  const first = await connect(port, issueSocketTicket(room.id, 1).ticket);
+  t.after(() => first.socket.destroy());
+  assert.equal((await first.next()).type, "room.snapshot");
+  latest = { ...room, id: "new-game", roomId: room.id };
+  const closed = once(first.socket, "close");
+  refreshRoomConnections(room.id);
+  await closed;
+
+  const next = await connect(port, issueSocketTicket(room.id, 1).ticket);
+  t.after(() => next.socket.destroy());
+  const event = await next.next();
+  assert.equal(event.type, "room.snapshot");
+  if (event.type === "room.snapshot") assert.equal(event.snapshot.id, latest.id);
+  assert.equal((await next.next()).type, "player.presence");
+  const ack = { mutationId: randomUUID(), revision: 1, actorSeat: 2 as const, row: 0, col: 0, value: 5, isComplete: false };
+  publishRoomMove(room.id, { ...ack, value: 7 }, room.id);
+  publishRoomMove(room.id, ack, latest.id);
+  assert.deepEqual(await next.next(), { type: "cell.changed", ...ack });
 });
 
 test("native API Origin or no Origin still needs a one-use ticket; foreign browser Origin is rejected", async (t) => {
