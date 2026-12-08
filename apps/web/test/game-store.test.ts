@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import { cloneBoard, gameSettingsSchema, type Board, type GameDto } from "@sudoku/shared";
-import { PUZZLE } from "../../../packages/shared/test/fixtures";
+import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import { useGameStore } from "@/entities/game/model/store";
 import { gameApi } from "@/entities/game/api/game";
 
@@ -31,6 +31,31 @@ function prepareStore() {
   setActivePinia(createPinia());
   return useGameStore();
 }
+
+test("a confirmed solution drops edits queued while the final save was in flight", async (t) => {
+  const store = prepareStore();
+  const almostSolved = cloneBoard(SOLUTION);
+  almostSolved[0][0] = 0;
+  const initial = gameDto(almostSolved);
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  t.mock.method(gameApi, "get", async () => ({ ...initial, mode: "solo" as const }));
+  const save = t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
+    await gate;
+    assert.deepEqual(board, SOLUTION);
+    return { ...initial, board, isComplete: true, revision: 1, updatedAt: "2026-01-01T00:02:10.000Z" };
+  });
+  await store.load(initial.id);
+  store.select({ row: 0, col: 0 });
+  const finish = store.setValue(5);
+  const lateEdit = store.setValue(1);
+  release?.();
+  await Promise.all([finish, lateEdit]);
+  assert.equal(save.mock.callCount(), 1);
+  assert.deepEqual(store.game?.board, SOLUTION);
+  assert.equal(store.canEdit, false);
+  assert.equal(store.elapsedSeconds, 130);
+});
 
 test("rapid edits are saved in order and the last value survives reload", async (t) => {
   const store = prepareStore();

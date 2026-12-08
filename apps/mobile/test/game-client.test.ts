@@ -51,6 +51,18 @@ test("mobile client rejects a public snapshot containing the solution", async ()
   await assert.rejects(createGameClient("https://api.example.test", fetcher).get("game-1"), InvalidApiResponseError);
 });
 
+test("mobile repeat sends the room key separately from the account token", async () => {
+  const accountToken = "x".repeat(43);
+  const roomKey = "y".repeat(43);
+  const client = createGameClient("https://api.example.test", async (input, init) => {
+    assert.equal(String(input), "https://api.example.test/api/games/original/replay");
+    assert.deepEqual(JSON.parse(String(init?.body)), { playerCredential: roomKey });
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${accountToken}`);
+    return Response.json({ snapshot: { ...snapshot, id: "new-game" }, playerCredential: "z".repeat(43) }, { status: 201 });
+  });
+  assert.equal((await client.replay("original", roomKey, accountToken)).snapshot.id, "new-game");
+});
+
 test("mobile client sends room credentials only in the authorization header", async () => {
   let url = "";
   let authorization = "";

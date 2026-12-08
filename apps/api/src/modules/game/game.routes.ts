@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, joinGameRequestSchema, saveGameBodySchema } from "@sudoku/shared";
+import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, joinGameRequestSchema, replayGameRequestSchema, replayGameResponseSchema, saveGameBodySchema } from "@sudoku/shared";
 import { z } from "zod";
 import { accountService } from "../account/account.service";
 import { gameService } from "./game.service";
@@ -12,16 +12,27 @@ function bearer(header?: string): string | undefined {
   return /^Bearer [A-Za-z0-9_-]{43}$/.test(header ?? "") ? header?.slice(7) : undefined;
 }
 
+async function creatorAccountId(header?: string): Promise<string | undefined> {
+  return header === undefined ? undefined : (await accountService.getProfile(bearer(header))).id;
+}
+
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
   app.post("/games", async (request, reply) => {
     const body = createGameRequestSchema.parse(request.body);
-    const header = request.headers.authorization;
-    const accountId = header === undefined ? undefined : (await accountService.getProfile(bearer(header))).id;
+    const accountId = await creatorAccountId(request.headers.authorization);
     const game = "settings" in body
       ? await gameService.create(body.settings, body.mode, "withCredential" in body, accountId)
       : await gameService.create({ difficulty: body.difficulty }, body.mode, false, accountId);
     if ("playerCredential" in game) reply.header("Cache-Control", "no-store");
     return reply.code(201).send(game);
+  });
+
+  app.post("/games/:id/replay", async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { playerCredential } = replayGameRequestSchema.parse(request.body ?? {});
+    const accountId = await creatorAccountId(request.headers.authorization);
+    const replay = replayGameResponseSchema.parse(await gameService.replay(id, playerCredential, accountId));
+    return reply.header("Cache-Control", "no-store").code(201).send(replay);
   });
 
   app.get("/games/:id", async (request) => {

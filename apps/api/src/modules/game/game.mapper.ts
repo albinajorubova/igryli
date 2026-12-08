@@ -1,7 +1,7 @@
 import { gameSettingsSchema, playerSeatSchema, type GameDto, type RoomSnapshot, type PlayerSeat, type SoloSnapshot } from "@sudoku/shared";
 import type { GameRecord } from "./game.record";
 
-export function toGameDto(game: GameRecord): GameDto {
+export function toGameDto(game: GameRecord, completedAt = game.completedAt ?? game.updatedAt): GameDto {
   return {
     id: game.id,
     puzzle: game.puzzle,
@@ -10,7 +10,7 @@ export function toGameDto(game: GameRecord): GameDto {
     revision: game.revision,
     isComplete: game.isComplete,
     createdAt: game.createdAt.toISOString(),
-    updatedAt: game.updatedAt.toISOString(),
+    updatedAt: (game.isComplete ? completedAt : game.updatedAt).toISOString(),
   };
 }
 
@@ -26,8 +26,7 @@ export function toRoomSnapshot(
   completedAt?: Date,
 ): RoomSnapshot {
   return {
-    ...toGameDto(game),
-    updatedAt: (completedAt ?? game.updatedAt).toISOString(),
+    ...toGameDto(game, completedAt),
     mode: "duo",
     settings: game.settings ?? gameSettingsSchema.parse({ difficulty: game.difficulty }),
     remainingLives: game.remainingLives,

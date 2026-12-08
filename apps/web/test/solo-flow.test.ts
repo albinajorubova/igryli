@@ -75,6 +75,14 @@ test("solo store creates, edits, reloads, checks, resets and stops editing on co
   const completedWrites = writes;
   store.select({ row: 0, col: 0 });
   await store.setValue(0);
+  await store.reset();
   assert.equal(writes, completedWrites);
   assert.deepEqual(serverBoard, SOLUTION);
+  t.mock.method(gameApi, "replay", async (id) => {
+    assert.equal(id, "solo-flow");
+    return { snapshot: { ...gameDto(PUZZLE), id: "repeat", mode: "solo" as const }, playerCredential };
+  });
+  assert.equal(await store.replay(), "repeat");
+  assert.equal(values.get("sudoku-solo-player:repeat"), playerCredential);
+  assert.equal(store.game?.id, "solo-flow");
 });

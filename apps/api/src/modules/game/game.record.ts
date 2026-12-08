@@ -15,6 +15,7 @@ const gameRecordSchema = z.object({
   inviteTokenHash: z.string().nullable().default(null),
   inviteRedeemedAt: z.date().nullable().default(null),
   isComplete: z.boolean(),
+  completedAt: z.date().nullish(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

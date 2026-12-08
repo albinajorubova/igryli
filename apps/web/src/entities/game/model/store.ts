@@ -104,7 +104,8 @@ export const useGameStore = defineStore("game", () => {
         revision = saved.revision;
         if (epoch !== gameEpoch || game.value?.id !== id) return;
         const current = game.value;
-        solo.value = boardsEqual(current.board, board) ? saved : { ...saved, board: current.board, isComplete: current.isComplete };
+        solo.value = saved.isComplete || boardsEqual(current.board, board) ? saved : { ...saved, board: current.board };
+        if (saved.isComplete) clock.restore(Date.parse(saved.createdAt), Date.parse(saved.updatedAt));
         if (pendingLifeFeedback) {
           const { result, position } = pendingLifeFeedback;
           pendingLifeFeedback = null;
@@ -120,7 +121,8 @@ export const useGameStore = defineStore("game", () => {
   }
 
   function reportSaveError(error: unknown): void {
-    const stale = axios.isAxiosError(error) && error.response?.data?.error === "stale_board";
+    const code = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+    const stale = code === "stale_board" || code === "game_complete";
     saveFailure.value = stale ? "stale_board" : "save_failed";
     setMessage(stale
       ? "Сетка изменилась в другой вкладке или на другом устройстве. Загрузите сохранённую сетку, чтобы продолжить."
@@ -213,6 +215,20 @@ export const useGameStore = defineStore("game", () => {
     return created.snapshot.id;
   }
 
+  async function replay(): Promise<string> {
+    const current = game.value;
+    if (!current?.isComplete) throw new Error("Game is still in progress");
+    const created = await gameApi.replay(current.id, room.value ? roomCredential(current.id) ?? undefined : undefined);
+    const id = created.snapshot.id;
+    if ("inviteToken" in created) {
+      saveRoomCredential(id, created.playerCredential);
+      saveRoomInvite(id, created.inviteToken);
+    } else {
+      try { saveSoloCredential(id, created.playerCredential); } catch { /* Guest play works without browser storage. */ }
+    }
+    return id;
+  }
+
   async function load(id: string): Promise<void> {
     stopRoomLive();
     status.value = "loading";
@@ -275,7 +291,8 @@ export const useGameStore = defineStore("game", () => {
     playMode.value = settings?.playMode ?? play.mode;
     feedbackMode.value = settings?.feedbackMode ?? (play.mode === "lives" ? "always" : play.feedback);
     showHints.value = settings?.hints ?? play.hints;
-    clock.restore(play.startedAt, play.finishedAt ?? (loaded.isComplete ? Date.parse(loaded.updatedAt) || Date.now() : null));
+    clock.restore(loaded.isComplete ? Date.parse(loaded.createdAt) : play.startedAt,
+      loaded.isComplete ? Date.parse(loaded.updatedAt) : null);
     boardVersion += 1;
     lifeEpoch += 1;
     feedback.value = null;
@@ -334,7 +351,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function reset(): Promise<void> {
-    if (!game.value || room.value || resetting.value || checking.value || saveError.value) {
+    if (!game.value || game.value.isComplete || room.value || saving.value || resetting.value || checking.value || saveError.value) {
       return;
     }
     resetting.value = true;
@@ -415,13 +432,6 @@ export const useGameStore = defineStore("game", () => {
     if (timeExpired.value) return;
     feedback.value = playMode.value === "lives" || (feedbackMode.value === "check" && showHints.value) ? result : null;
 
-    if (result.isCorrect) {
-      solo.value = { ...game.value, isComplete: true };
-      clock.finish();
-      persistPlaySettings();
-      setMessage(checkResultMessage(result), checkResultTone(result));
-      return;
-    }
     setMessage(checkResultMessage(result), checkResultTone(result));
   }
 
@@ -435,11 +445,6 @@ export const useGameStore = defineStore("game", () => {
       if (lives.value === 0) setMessage("Жизни закончились. Сбросьте игру, чтобы начать заново.", "error");
     }
     feedback.value = result;
-    if (result.isCorrect) {
-      solo.value = { ...current, isComplete: true };
-      clock.finish();
-      persistPlaySettings();
-    }
   }
 
   async function inspect(board: Board, version: number): Promise<void> {
@@ -539,6 +544,7 @@ export const useGameStore = defineStore("game", () => {
     tickTime,
     start,
     startRoom,
+    replay,
     load,
     select,
     setValue,

@@ -14,9 +14,12 @@ import { AccountAccess } from "../../src/features/account/ui/AccountAccess";
 import { ProfileSavedToast } from "../../src/features/account/ui/ProfileSavedToast";
 import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features/play-solo/model/solo-board";
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
+import { saveStartedRoom } from "../../src/features/start-game/model/start-room";
+import { saveStartedSolo } from "../../src/features/start-game/model/start-solo";
 import { ApiRequestError } from "../../src/shared/api/http";
 import { mobileWebUrl } from "../../src/shared/config/runtime";
 import type { SoloLocalState } from "../../src/shared/storage/game-storage";
+import { readAccountToken } from "../../src/shared/storage/account-session";
 import { SettingsButton } from "../../src/shared/ui/SettingsButton";
 import { colors } from "../../src/shared/ui/theme";
 
@@ -245,7 +248,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
   const solo = game?.mode === "solo" ? game : null;
   const room = game?.mode === "duo" ? game : null;
   const settings = room?.settings ?? local?.settings;
-  const startedAt = room ? Date.parse(room.createdAt) : local?.startedAt ?? (game ? Date.parse(game.createdAt) : 0);
+  const startedAt = game ? (room || game.isComplete ? Date.parse(game.createdAt) : local?.startedAt ?? Date.parse(game.createdAt)) : 0;
   const deadline = game ? startedAt + timeLimitSeconds(game.difficulty) * 1000 : 0;
   const timeExpired = settings?.playMode === "timed" && !!game && !game.isComplete &&
     (expiredAt === deadline || Date.now() >= deadline);
@@ -284,7 +287,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
   }, [latestMove]);
 
   async function saveBoard(current: SoloSnapshot, board: Board, position?: Position): Promise<void> {
-    if (busyRef.current || needsReload) return;
+    if (busyRef.current || current.isComplete || needsReload) return;
     busyRef.current = true;
     const version = requestVersion.current;
     const isCurrent = () => version === requestVersion.current;
@@ -301,7 +304,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       }
       if (result.kind === "save_failed") {
         const { error } = result;
-        const stale = error instanceof ApiRequestError && error.code === "stale_board";
+        const stale = error instanceof ApiRequestError && (error.code === "stale_board" || error.code === "game_complete");
         if (!stale) setGame(current);
         setNeedsReload(true);
         setMessage(stale
@@ -396,11 +399,32 @@ function Game({ gameClient, storage, origin }: GameServices) {
         solo ? await gameClient.checkSolo(id, solo.board) : null;
       if (version !== requestVersion.current || !result) return;
       if (room && gameRef.current?.mode === "duo" && gameRef.current.revision !== room.revision) return;
-      if (result.isCorrect && gameRef.current?.mode === "solo") setGame({ ...gameRef.current, isComplete: true });
       setMarks(settings?.playMode === "lives" || settings?.feedbackMode === "check" && settings.hints ? result : null);
       setMessage(resultMessage(result));
     } catch {
       if (version === requestVersion.current) setMessage("Не удалось проверить игру. Попробуйте ещё раз.");
+    } finally {
+      if (version === requestVersion.current) { busyRef.current = false; setBusy(false); }
+    }
+  }
+
+  async function replayGame(): Promise<void> {
+    if (!game?.isComplete || busyRef.current) return;
+    const version = requestVersion.current;
+    busyRef.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const token = await readAccountToken(origin);
+      if (version !== requestVersion.current) return;
+      const created = await gameClient.replay(game.id, room ? credentialRef.current ?? undefined : undefined, token);
+      const result = await ("inviteToken" in created ? saveStartedRoom(created, storage) : saveStartedSolo(created, storage));
+      if (version === requestVersion.current) router.push({ pathname: "/game/[id]",
+        params: { id: result.id, ...(result.savedForResume ? {} : { unsaved: "1" }) } });
+    } catch (error) {
+      if (version === requestVersion.current) setMessage(error instanceof ApiRequestError && error.code === "account_session_required"
+        ? "Сессия истекла. Откройте аккаунт и войдите снова."
+        : "Не удалось создать повтор. Попробуйте ещё раз.");
     } finally {
       if (version === requestVersion.current) { busyRef.current = false; setBusy(false); }
     }
@@ -448,7 +472,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
                 finishedAt={game.isComplete ? Date.parse(game.updatedAt) : null} />
               {settings.playMode === "lives" && <Text style={[styles.metric, lives === 0 && styles.error]}>Жизни {lives} из {MAX_LIVES}</Text>}
             </View>}
-            {room && roomInvite && room.players.length === 1 && <View style={styles.invite}>
+            {room && !game.isComplete && roomInvite && room.players.length === 1 && <View style={styles.invite}>
               <Text style={styles.note}>Отправьте приглашение другу, чтобы он занял второе место.</Text>
               <Pressable accessibilityRole="button" onPress={() => void shareInvite()} style={styles.secondary}>
                 <Text style={styles.secondaryText}>Пригласить друга ↗</Text>
@@ -469,11 +493,13 @@ function Game({ gameClient, storage, origin }: GameServices) {
                 style={[styles.key, !canEnterWhenIdle && styles.disabled]}><Text style={styles.clearText}>Стереть</Text></Pressable>
             </View>}
             <View style={styles.actions}>
-              {solo && <Pressable accessibilityRole="button" disabled={busy || needsReload}
+              {solo && !game.isComplete && <Pressable accessibilityRole="button" disabled={busy || needsReload}
                 onPress={() => void saveBoard(solo, resetSoloBoard(solo.puzzle))}
                 style={[styles.secondary, needsReload && styles.disabled]}><Text style={styles.secondaryText}>Сбросить</Text></Pressable>}
               {!game.isComplete && <Pressable accessibilityRole="button" disabled={!canEdit} onPress={() => void check()}
                 style={[styles.primary, !canEditWhenIdle && styles.disabled]}><Text style={styles.primaryText}>Проверить</Text></Pressable>}
+              {game.isComplete && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void replayGame()}
+                style={[styles.primary, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "Создаём партию…" : "Повторить"}</Text></Pressable>}
             </View>
           </>
         )}

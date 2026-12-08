@@ -43,6 +43,7 @@ export class BoardSaveQueue {
           this.failed = true;
           throw error;
         }
+        if (saved.isComplete) this.pending = null;
         this.onSaved(saved, board);
       }
     })();

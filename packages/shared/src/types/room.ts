@@ -58,6 +58,9 @@ export const soloCreateResponseSchema = z.object({
   snapshot: soloSnapshotSchema,
   playerCredential: privateTokenSchema,
 }).strict();
+export type SoloCreateResponse = z.infer<typeof soloCreateResponseSchema>;
+export const replayGameRequestSchema = z.object({ playerCredential: privateTokenSchema.optional() }).strict();
+export const replayGameResponseSchema = z.union([soloCreateResponseSchema, duoCreateResponseSchema]);
 export const createGameResponseSchema = z.union([soloSnapshotSchema, soloCreateResponseSchema, duoCreateResponseSchema]);
 export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 
@@ -116,6 +119,7 @@ export const errorCodeSchema = z.enum([
   "username_taken",
   "game_link_forbidden",
   "game_already_linked",
+  "game_not_complete",
   "internal_error",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;

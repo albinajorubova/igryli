@@ -31,7 +31,7 @@ export function GameTimer({ difficulty, playMode, startedAt, finishedAt }: Props
 
   return (
     <Text style={[styles.metric, expired && styles.error]}>
-      {playMode === "timed" ? "Осталось " + formatTime(remaining) : "Время " + formatTime(elapsed)}
+      {playMode === "timed" && finishedAt === null ? "Осталось " + formatTime(remaining) : "Время " + formatTime(elapsed)}
     </Text>
   );
 }

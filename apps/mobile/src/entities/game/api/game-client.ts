@@ -5,6 +5,7 @@ import {
   gameSnapshotSchema,
   joinCredentialResponseSchema,
   joinGameResponseSchema,
+  replayGameResponseSchema,
   socketTicketResponseSchema,
   soloCreateResponseSchema,
   soloSnapshotSchema,
@@ -34,6 +35,9 @@ export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch)
     },
     createRoom(settings: GameSettings, credential?: string) {
       return http.request("POST", "/api/games", duoCreateResponseSchema, { credential, body: { mode: "duo", settings } });
+    },
+    replay(id: string, playerCredential?: string, credential?: string) {
+      return http.request("POST", `${gamePath(id)}/replay`, replayGameResponseSchema, { credential, body: { playerCredential } });
     },
     get(id: string, credential?: string) {
       return http.request("GET", gamePath(id), gameSnapshotSchema, { credential });

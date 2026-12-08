@@ -109,7 +109,9 @@ export const gameRepository = {
       if (prepared.kind !== "accepted") return { kind: prepared.kind };
       const { board, isComplete, remainingLives } = prepared;
       const revision = game.revision + 1;
-      await tx.game.update({ where: { id }, data: { board, revision, isComplete, remainingLives, updatedAt: movedAt } });
+      await tx.game.update({ where: { id }, data: {
+        board, revision, isComplete, remainingLives, updatedAt: movedAt, completedAt: isComplete ? movedAt : null,
+      } });
       await tx.gameMove.create({ data: {
         gameId: id, mutationId: command.mutationId, actorSeat: seat,
         row: command.row, col: command.col, value: command.value,
@@ -125,9 +127,10 @@ export const gameRepository = {
   },
 
   async saveBoard(id: string, board: Board, isComplete: boolean, revision: number) {
+    const now = new Date();
     const [game] = await prisma.game.updateManyAndReturn({
-      where: { id, mode: "solo", revision },
-      data: { board, isComplete, revision: { increment: 1 } },
+      where: { id, mode: "solo", revision, isComplete: false },
+      data: { board, isComplete, completedAt: isComplete ? now : null, updatedAt: now, revision: { increment: 1 } },
     });
     return game ? parseGameRecord(game) : null;
   },

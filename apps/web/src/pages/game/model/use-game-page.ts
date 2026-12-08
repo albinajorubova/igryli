@@ -1,16 +1,38 @@
-import { onMounted, onUnmounted, watch } from "vue";
-import { onBeforeRouteLeave, useRoute } from "vue-router";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { isAxiosError } from "axios";
 import { useGameStore } from "@/entities/game";
 import { useGameKeyboard } from "@/features/game-input";
 
 export function useGamePage() {
   const route = useRoute();
+  const router = useRouter();
   const store = useGameStore();
   useGameKeyboard();
   let timer: ReturnType<typeof setInterval> | undefined;
+  const replaying = ref(false);
+  const replayError = ref("");
 
   async function loadGame(): Promise<void> {
+    replayError.value = "";
     try { await store.load(String(route.params.id)); } catch { /* The store displays the loading error. */ }
+  }
+
+  async function replayGame(): Promise<void> {
+    if (replaying.value) return;
+    const sourcePath = route.fullPath;
+    replaying.value = true;
+    replayError.value = "";
+    try {
+      const id = await store.replay();
+      if (route.fullPath === sourcePath) await router.push({ name: "game", params: { id } });
+    } catch (error) {
+      if (route.fullPath === sourcePath) replayError.value = isAxiosError(error) && error.response?.data?.error === "account_session_required"
+        ? "Сессия истекла. Откройте аккаунт и войдите снова."
+        : "Не удалось создать повтор. Попробуйте ещё раз.";
+    } finally {
+      replaying.value = false;
+    }
   }
 
   async function reloadSaved(): Promise<void> {
@@ -38,5 +60,5 @@ export function useGamePage() {
     clearInterval(timer);
   });
 
-  return { store, loadGame, reloadSaved };
+  return { store, loadGame, reloadSaved, replayGame, replaying, replayError };
 }

@@ -7,10 +7,11 @@ import { useGamePage } from "../model/use-game-page";
 import GameToolbar from "@/widgets/game-toolbar/ui/GameToolbar.vue";
 import Keypad from "@/widgets/keypad/ui/Keypad.vue";
 import SudokuGrid from "@/widgets/sudoku-grid/ui/SudokuGrid.vue";
+import Button from "@/shared/ui/button/Button.vue";
 import s from "./GamePage.module.scss";
 
-const { store, loadGame, reloadSaved } = useGamePage();
-const inviteLink = computed(() => store.room?.selfSeat === 1 && store.room.players.length === 1
+const { store, loadGame, reloadSaved, replayGame, replaying, replayError } = useGamePage();
+const inviteLink = computed(() => store.room?.selfSeat === 1 && !store.room.isComplete && store.room.players.length === 1
   ? roomInviteLink(store.room.id) : null);
 const inviteInput = ref<HTMLInputElement | null>(null);
 const copyStatus = ref("");
@@ -66,7 +67,11 @@ async function copyInvite(): Promise<void> {
       <AccountAccess :key="store.game.id" />
       <GameToolbar />
       <SudokuGrid />
-      <Keypad />
+      <Keypad v-if="!store.game.isComplete" />
+      <template v-else-if="store.roomConnection !== 'unauthorized' && store.roomConnection !== 'missing'">
+        <div><Button variant="primary" :disabled="replaying" @click="replayGame">{{ replaying ? 'Создаём партию…' : 'Повторить' }}</Button></div>
+        <p v-if="replayError" :class="s.error" role="alert">{{ replayError }}</p>
+      </template>
     </template>
   </section>
 </template>

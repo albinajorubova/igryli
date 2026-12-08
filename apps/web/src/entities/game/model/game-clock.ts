@@ -22,13 +22,9 @@ export function useGameClock(game: Ref<GameDto | null>, mode: Ref<PlayMode>) {
     now.value = Date.now();
   }
 
-  function finish(): void {
-    finishedAt.value = Date.now();
-  }
-
   function tick(): void {
     now.value = Date.now();
   }
 
-  return { startedAt, finishedAt, elapsedSeconds, remainingSeconds, timeExpired, begin, restore, finish, tick };
+  return { startedAt, finishedAt, elapsedSeconds, remainingSeconds, timeExpired, begin, restore, tick };
 }

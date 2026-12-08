@@ -8,6 +8,8 @@ import {
   type Board,
   type CheckGameResult,
   type GameSettingsInput,
+  type GameSettings,
+  type Puzzle,
   type SessionMode,
   type PlayerSeat,
   type CellMoveCommand,
@@ -41,7 +43,7 @@ async function snapshot(game: GameRecord, seat: PlayerSeat) {
   // Joining can update the room after the final move.
   const [players, completedAt] = await Promise.all([
     gameRepository.findPlayers(game.id),
-    game.isComplete ? gameRepository.findCompletionTime(game.id, game.revision) : undefined,
+    game.isComplete ? game.completedAt ?? gameRepository.findCompletionTime(game.id, game.revision) : undefined,
   ]);
   return toRoomSnapshot(game, players, seat, completedAt);
 }
@@ -53,6 +55,19 @@ async function invitedGame(id: string, inviteHash: string): Promise<GameRecord> 
   return game;
 }
 
+async function createFromPuzzle(puzzle: Puzzle, settings: GameSettings, mode: SessionMode, withCredential: boolean, accountId?: string) {
+  if (mode === "duo") {
+    const playerCredential = newToken();
+    const inviteToken = newToken();
+    const game = await gameRepository.createDuo(puzzle, settings, tokenHash(playerCredential), tokenHash(inviteToken), accountId);
+    return { snapshot: await snapshot(game, 1), playerCredential, inviteToken };
+  }
+  const playerCredential = withCredential || accountId ? newToken() : undefined;
+  const game = await gameRepository.create(puzzle, settings, playerCredential && tokenHash(playerCredential), accountId);
+  const solo = toSoloSnapshot(game);
+  return withCredential && playerCredential ? { snapshot: solo, playerCredential } : solo;
+}
+
 export const gameService = {
   async roomSnapshot(id: string, seat: PlayerSeat) {
     const game = await gameRepository.findById(id);
@@ -62,17 +77,16 @@ export const gameService = {
 
   async create(input: GameSettingsInput, mode: SessionMode = "solo", withCredential = false, accountId?: string) {
     const settings = gameSettingsSchema.parse(input);
-    const generated = generatePuzzle(settings.difficulty);
-    if (mode === "duo") {
-      const playerCredential = newToken();
-      const inviteToken = newToken();
-      const game = await gameRepository.createDuo(generated, settings, tokenHash(playerCredential), tokenHash(inviteToken), accountId);
-      return { snapshot: await snapshot(game, 1), playerCredential, inviteToken };
-    }
-    const playerCredential = withCredential || accountId ? newToken() : undefined;
-    const game = await gameRepository.create(generated, settings, playerCredential && tokenHash(playerCredential), accountId);
-    const solo = toSoloSnapshot(game);
-    return withCredential && playerCredential ? { snapshot: solo, playerCredential } : solo;
+    return createFromPuzzle(generatePuzzle(settings.difficulty), settings, mode, withCredential, accountId);
+  },
+
+  async replay(id: string, credential?: string, accountId?: string) {
+    const original = await gameRepository.findById(id);
+    if (!original) throw notFound("Game");
+    if (original.mode === "duo") await authorizedSeat(original, credential);
+    if (!original.isComplete) throw gameError(409, "game_not_complete", "Finish the game before replaying it");
+    const settings = original.settings ?? gameSettingsSchema.parse({ difficulty: original.difficulty });
+    return createFromPuzzle(original, settings, original.mode, true, accountId);
   },
 
   async linkToAccount(id: string, credential: string, accountId: string): Promise<void> {
@@ -167,9 +181,11 @@ export const gameService = {
 
     const latest = await gameRepository.findById(id);
     if (!latest) throw notFound("Game");
-    if (latest.mode === "solo" && latest.revision > revision && latest.isComplete === isComplete && boardsEqual(latest.board, board)) {
+    if (latest.mode === "solo" && (latest.revision > revision || latest.isComplete && latest.revision === revision) &&
+      latest.isComplete === isComplete && boardsEqual(latest.board, board)) {
       return toSoloSnapshot(latest);
     }
+    if (latest.isComplete) throw gameError(409, "game_complete", "Game is complete");
     throw gameError(409, "stale_board", "Board has changed since it was loaded");
   },
 
