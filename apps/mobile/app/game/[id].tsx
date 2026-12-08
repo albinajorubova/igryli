@@ -10,6 +10,8 @@ import { useGameServices, type GameServices } from "../../src/entities/game/api"
 import { RoomSocket, type RoomSocketState } from "../../src/entities/game/api/room-socket";
 import { GameTimer } from "../../src/entities/game/ui/GameTimer";
 import { SudokuBoard } from "../../src/entities/game/ui/SudokuBoard";
+import { AccountAccess } from "../../src/features/account/ui/AccountAccess";
+import { ProfileSavedToast } from "../../src/features/account/ui/ProfileSavedToast";
 import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features/play-solo/model/solo-board";
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
 import { ApiRequestError } from "../../src/shared/api/http";
@@ -50,7 +52,7 @@ export default function GameScreen() {
   return <Game key={services.origin} {...services} />;
 }
 
-function Game({ gameClient, storage }: GameServices) {
+function Game({ gameClient, storage, origin }: GameServices) {
   const params = useLocalSearchParams<{ id: string; invite?: string; unsaved?: string }>();
   const id = typeof params.id === "string" ? params.id : "";
   const incomingUrl = Linking.useURL();
@@ -68,6 +70,7 @@ function Game({ gameClient, storage }: GameServices) {
   const [latestMove, setLatestMove] = useState<Position | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [expiredAt, setExpiredAt] = useState<number | null>(null);
+  const [profileSaves, setProfileSaves] = useState(0);
   const gameRef = useRef<GameSnapshot | null>(null);
   const credentialRef = useRef<string | null>(null);
   const socketRef = useRef<RoomSocket | null>(null);
@@ -434,6 +437,7 @@ function Game({ gameClient, storage }: GameServices) {
                   "Выберите клетку и введите цифру"}
               </Text>
             </View>
+            <AccountAccess key={game.id} origin={origin} onSaved={() => setProfileSaves((count) => count + 1)} />
             {params.unsaved === "1" && <Text selectable style={styles.warning}>ID не сохранился на устройстве. Запишите его для восстановления: {id}</Text>}
             {room && connection === "disconnected" && credentialRef.current &&
               <Pressable accessibilityRole="button" onPress={() => connectRoom(credentialRef.current!)} style={styles.secondary}>
@@ -474,6 +478,7 @@ function Game({ gameClient, storage }: GameServices) {
           </>
         )}
       </ScrollView>
+      <ProfileSavedToast saves={profileSaves} />
     </SafeAreaView>
   );
 }

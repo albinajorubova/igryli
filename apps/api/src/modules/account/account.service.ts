@@ -96,7 +96,8 @@ export const accountService = {
     return { account, token, expiresAt: expiresAt.toISOString() };
   },
 
-  async getProfile(token: string) {
+  async getProfile(token?: string) {
+    if (!token) throw unauthorized();
     const session = await prisma.accountSession.findUnique({
       where: { tokenHash: tokenHash(token), expiresAt: { gt: new Date() } },
       select: { account: { select: profile } },

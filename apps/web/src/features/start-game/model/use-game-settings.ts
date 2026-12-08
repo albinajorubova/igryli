@@ -1,4 +1,5 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
+import { isAxiosError } from "axios";
 import { useRouter } from "vue-router";
 import { gameSettingsSchema, type Difficulty, type SessionMode } from "@sudoku/shared";
 import { playModeLabel, useGameStore, type FeedbackMode, type PlayMode } from "@/entities/game";
@@ -58,8 +59,10 @@ export function useGameSettings(sessionMode: SessionMode) {
       const id = await store.start(settings);
       open.value = false;
       await router.push({ name: "game", params: { id } });
-    } catch {
-      error.value = sessionMode === "duo" ? "Не удалось создать комнату. Попробуйте ещё раз." : "Не удалось создать игру. Проверьте, что API запущен.";
+    } catch (cause) {
+      error.value = isAxiosError(cause) && cause.response?.data?.error === "account_session_required"
+        ? "Сессия истекла. Закройте настройки и войдите в аккаунт снова."
+        : sessionMode === "duo" ? "Не удалось создать комнату. Попробуйте ещё раз." : "Не удалось создать игру. Проверьте, что API запущен.";
     } finally {
       submitting.value = false;
     }

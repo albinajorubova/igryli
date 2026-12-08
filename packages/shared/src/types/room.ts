@@ -42,6 +42,7 @@ const legacyCreateGameRequestSchema = z.object({
   mode: sessionModeSchema.default("solo"),
 }).strict();
 export const createGameRequestSchema = z.union([
+  z.object({ mode: z.literal("solo"), settings: gameSettingsSchema, withCredential: z.literal(true) }).strict(),
   z.object({ mode: sessionModeSchema, settings: gameSettingsSchema }).strict(),
   legacyCreateGameRequestSchema,
 ]);
@@ -53,7 +54,11 @@ export const duoCreateResponseSchema = z.object({
   inviteToken: privateTokenSchema,
 }).strict();
 export type DuoCreateResponse = z.infer<typeof duoCreateResponseSchema>;
-export const createGameResponseSchema = z.union([soloSnapshotSchema, duoCreateResponseSchema]);
+export const soloCreateResponseSchema = z.object({
+  snapshot: soloSnapshotSchema,
+  playerCredential: privateTokenSchema,
+}).strict();
+export const createGameResponseSchema = z.union([soloSnapshotSchema, soloCreateResponseSchema, duoCreateResponseSchema]);
 export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 
 export const joinGameRequestSchema = z.object({
@@ -109,6 +114,8 @@ export const errorCodeSchema = z.enum([
   "local_login_requires_test_email",
   "login_code_cooldown",
   "username_taken",
+  "game_link_forbidden",
+  "game_already_linked",
   "internal_error",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;

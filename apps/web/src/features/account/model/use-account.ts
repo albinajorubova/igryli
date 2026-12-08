@@ -1,18 +1,12 @@
 import { ref, shallowRef } from "vue";
 import { isAxiosError } from "axios";
-import { accountProfileUpdateSchema, accountSessionTokenSchema, requestLoginCodeSchema, verifyLoginCodeSchema } from "@sudoku/shared";
+import { accountProfileUpdateSchema, requestLoginCodeSchema, verifyLoginCodeSchema } from "@sudoku/shared";
 import { accountApi } from "@/entities/account/api/account";
-import { currentApiOrigin } from "@/shared/api/http";
+import { readAccountToken, writeAccountToken } from "@/shared/api/account-session";
 
-const sessionKey = `sudoku:account:${currentApiOrigin}`;
-type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Profile = Awaited<ReturnType<typeof accountApi.profile>>;
 
-function browserStorage(): SessionStorage | undefined {
-  try { return window.sessionStorage; } catch { return undefined; }
-}
-
-export function useAccount(storage = browserStorage()) {
+export function useAccount(storage?: Parameters<typeof readAccountToken>[0]) {
   const account = shallowRef<Profile | null>(null);
   const email = ref("");
   const sentTo = ref("");
@@ -22,16 +16,11 @@ export function useAccount(storage = browserStorage()) {
   const busy = ref(false);
   const error = ref("");
   const status = ref("");
-  const token = ref("");
-  try { token.value = accountSessionTokenSchema.safeParse(storage?.getItem(sessionKey)).data ?? ""; }
-  catch { /* The browser may block storage. */ }
+  const token = ref(readAccountToken(storage) ?? "");
 
   function setToken(value: string) {
     token.value = value;
-    try {
-      if (value) storage?.setItem(sessionKey, value);
-      else storage?.removeItem(sessionKey);
-    } catch { /* The current tab can still use an in-memory session. */ }
+    writeAccountToken(value, storage);
   }
 
   function showProfile(profile: Profile) {
@@ -113,7 +102,11 @@ export function useAccount(storage = browserStorage()) {
   }
 
   function restore() {
-    return run(async () => { if (token.value) showProfile(await accountApi.profile(token.value)); });
+    return run(async () => {
+      token.value = readAccountToken(storage) ?? "";
+      if (token.value) showProfile(await accountApi.profile(token.value));
+      else account.value = null;
+    });
   }
 
   function save() {

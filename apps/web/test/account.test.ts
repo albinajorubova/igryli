@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AxiosError, type AxiosResponse } from "axios";
+import { cloneBoard, gameSettingsSchema } from "@sudoku/shared";
+import { PUZZLE } from "../../../packages/shared/test/fixtures";
+import { gameApi } from "@/entities/game/api/game";
 import { useAccount } from "@/features/account/model/use-account";
+import { writeAccountToken } from "@/shared/api/account-session";
 import { currentApiOrigin, http } from "@/shared/api/http";
 
 test("web account sends a code, restores the session, saves names and logs out", async (t) => {
@@ -90,4 +94,31 @@ test("web account sends a code, restores the session, saves names and logs out",
   await stale.restore();
   assert.match(stale.error.value, /Сессия истекла/);
   assert.equal(values.size, 0);
+});
+
+test("web creation sends the account token for solo and rooms only while signed in", async (t) => {
+  const adapter = http.defaults.adapter;
+  t.after(() => { http.defaults.adapter = adapter; writeAccountToken(""); });
+  const token = "x".repeat(43);
+  const settings = gameSettingsSchema.parse({ difficulty: "easy" });
+  const requests: unknown[] = [];
+  http.defaults.adapter = async (config) => {
+    const body = JSON.parse(config.data);
+    requests.push([config.url, body.mode, config.headers.get("Authorization")]);
+    const snapshot = {
+      id: "game-1", mode: body.mode, difficulty: "easy", settings, puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE),
+      revision: 0, isComplete: false, createdAt: "2026-12-08T12:00:00Z", updatedAt: "2026-12-08T12:00:00Z",
+    };
+    return { data: { snapshot, playerCredential: "a".repeat(43) }, status: 201, statusText: "", config, headers: {} };
+  };
+  writeAccountToken(token);
+  await gameApi.create(settings);
+  await gameApi.createDuo(settings);
+  writeAccountToken("");
+  await gameApi.create(settings);
+  assert.deepEqual(requests, [
+    ["/api/games", "solo", `Bearer ${token}`],
+    ["/api/games", "duo", `Bearer ${token}`],
+    ["/api/games", "solo", undefined],
+  ]);
 });

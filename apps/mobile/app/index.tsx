@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { DIFFICULTIES, GIVEN_COUNTS, gameSettingsSchema, timeLimitSeconds, type Difficulty, type FeedbackMode, type PlayMode, type SessionMode } from "@sudoku/shared";
 import { startSolo } from "../src/features/start-game/model/start-solo";
 import { AccountAccess } from "../src/features/account/ui/AccountAccess";
+import { ProfileSavedToast } from "../src/features/account/ui/ProfileSavedToast";
 import { startRoom } from "../src/features/start-game/model/start-room";
 import { parseInviteLink } from "../src/features/start-game/model/invite-link";
 import { useGameServices, type GameServices } from "../src/entities/game/api";
+import { ApiRequestError } from "../src/shared/api/http";
+import { readAccountToken } from "../src/shared/storage/account-session";
 import type { StorageRead } from "../src/shared/storage/game-storage";
 import { SettingsButton } from "../src/shared/ui/SettingsButton";
 import { colors } from "../src/shared/ui/theme";
@@ -25,7 +28,6 @@ export default function HomeScreen() {
 }
 
 function Home({ services }: { services: GameServices }) {
-  const insets = useSafeAreaInsets();
   const [lastGame, setLastGame] = useState<StorageRead<string> | null>(null);
   const [starting, setStarting] = useState(false);
   const [message, setMessage] = useState("");
@@ -37,8 +39,7 @@ function Home({ services }: { services: GameServices }) {
   const [hints, setHints] = useState(false);
   const [gameId, setGameId] = useState("");
   const [inviteLink, setInviteLink] = useState("");
-  const [profileSaved, setProfileSaved] = useState(false);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [profileSaves, setProfileSaves] = useState(0);
   const storageVersion = useRef(0);
   const resumeId = lastGame?.status === "ready" ? lastGame.value : null;
   const copiedInvite = parseInviteLink(inviteLink);
@@ -52,17 +53,8 @@ function Home({ services }: { services: GameServices }) {
 
   useEffect(() => {
     void refreshLastGame();
-    return () => {
-      storageVersion.current += 1;
-      clearTimeout(toastTimer.current);
-    };
+    return () => { storageVersion.current += 1; };
   }, []);
-
-  function showProfileSaved() {
-    clearTimeout(toastTimer.current);
-    setProfileSaved(true);
-    toastTimer.current = setTimeout(() => setProfileSaved(false), 4000);
-  }
 
   async function newGame() {
     if (!sessionMode) return;
@@ -73,15 +65,18 @@ function Home({ services }: { services: GameServices }) {
         difficulty, playMode, feedbackMode: playMode === "lives" ? "always" : feedback,
         hints: playMode !== "lives" && feedback === "check" && hints,
       });
-      const { id, savedForResume } = await (sessionMode === "solo" ? startSolo : startRoom)(settings, services);
+      const accountToken = await readAccountToken(services.origin);
+      const { id, savedForResume } = await (sessionMode === "solo" ? startSolo : startRoom)(settings, services, accountToken);
       if (savedForResume) {
         storageVersion.current += 1;
         setLastGame({ status: "ready", value: id });
       }
       router.push({ pathname: "/game/[id]", params: { id, ...(savedForResume ? {} : { unsaved: "1" }) } });
-    } catch {
-      setMessage(sessionMode === "solo" ? "Не удалось создать игру. Проверьте соединение и повторите попытку." :
-        "Не удалось создать комнату или сохранить доступ к ней. Повторите попытку.");
+    } catch (error) {
+      setMessage(error instanceof ApiRequestError && error.code === "account_session_required"
+        ? "Сессия истекла. Откройте аккаунт и войдите снова."
+        : sessionMode === "solo" ? "Не удалось создать игру. Проверьте соединение и повторите попытку."
+        : "Не удалось создать комнату или сохранить доступ к ней. Повторите попытку.");
     } finally {
       setStarting(false);
     }
@@ -97,7 +92,7 @@ function Home({ services }: { services: GameServices }) {
             <SettingsButton disabled={starting} onPress={() => router.push("/settings")} />
           </View>
           <Text style={styles.description}>Выберите свой ритм. Цифры не должны повторяться в строке, столбце и квадрате 3 × 3.</Text>
-          <AccountAccess origin={services.origin} onSaved={showProfileSaved} />
+          <AccountAccess origin={services.origin} onSaved={() => setProfileSaves((count) => count + 1)} />
         </View>
         {sessionMode === null ? (
           <View style={styles.modes}>
@@ -208,11 +203,7 @@ function Home({ services }: { services: GameServices }) {
         </View>
         {!!message && <Text accessibilityRole="alert" style={styles.error}>{message}</Text>}
       </ScrollView>
-      <View pointerEvents="none" style={[styles.toast, { bottom: 16 + insets.bottom, right: 16 + insets.right }]}>
-        <Text accessibilityLiveRegion="polite" style={profileSaved ? styles.toastText : undefined}>
-          {profileSaved ? "Профиль сохранён" : ""}
-        </Text>
-      </View>
+      <ProfileSavedToast saves={profileSaves} />
     </SafeAreaView>
   );
 }
@@ -245,7 +236,4 @@ const styles = StyleSheet.create({
   input: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, paddingHorizontal: 14, fontSize: 15, color: colors.ink },
   disabled: { opacity: 0.45 },
   error: { color: colors.danger, fontSize: 15 },
-  toast: { position: "absolute", maxWidth: "90%" },
-  toastText: { color: colors.success, backgroundColor: colors.successSoft, padding: 12, borderWidth: 1,
-    borderColor: colors.success, borderRadius: 12, overflow: "hidden", fontSize: 15, elevation: 3 },
 });

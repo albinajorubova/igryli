@@ -37,11 +37,16 @@ async function editEmail() {
   await nextTick();
   emailInput.value?.focus();
 }
+
+function openAccount() {
+  dialog.value?.open();
+  if (token.value) void restore();
+}
 </script>
 
 <template>
   <div>
-    <Button aria-haspopup="dialog" @click="dialog?.open()">{{ token ? 'Аккаунт' : 'Войти в аккаунт' }}</Button>
+    <Button aria-haspopup="dialog" @click="openAccount">{{ token ? 'Аккаунт' : 'Войти в аккаунт' }}</Button>
     <Dialog ref="dialog" :title="token ? 'Аккаунт' : 'Войти в аккаунт'" :busy="busy">
       <form v-if="account" :class="form.form" @submit.prevent="saveProfile">
         <p>{{ account.email }}</p>

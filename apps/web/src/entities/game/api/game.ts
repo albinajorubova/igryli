@@ -1,13 +1,20 @@
-import { joinCredentialResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type GameSnapshot, type JoinGameResponse, type SocketTicketResponse, type SoloSnapshot } from "@sudoku/shared";
+import { joinCredentialResponseSchema, soloCreateResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type GameSnapshot, type JoinGameResponse, type SocketTicketResponse } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
+import { readAccountToken } from "@/shared/api/account-session";
+
+function accountHeaders() {
+  const token = readAccountToken();
+  return token ? { Authorization: `Bearer ${token}` } : undefined;
+}
 
 export const gameApi = {
   create(settings: GameSettings) {
-    return http.post<SoloSnapshot>("/api/games", { mode: "solo", settings }).then((res) => res.data);
+    return http.post("/api/games", { mode: "solo", settings, withCredential: true }, { headers: accountHeaders() })
+      .then((res) => soloCreateResponseSchema.parse(res.data));
   },
 
   createDuo(settings: GameSettings) {
-    return http.post<DuoCreateResponse>("/api/games", { mode: "duo", settings }).then((res) => res.data);
+    return http.post<DuoCreateResponse>("/api/games", { mode: "duo", settings }, { headers: accountHeaders() }).then((res) => res.data);
   },
 
   get(id: string, credential?: string) {

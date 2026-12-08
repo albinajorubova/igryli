@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import * as SecureStore from "expo-secure-store";
-import { accountProfileUpdateSchema, accountSessionTokenSchema, requestLoginCodeSchema, verifyLoginCodeSchema, type AccountProfile, type ErrorCode } from "@sudoku/shared";
+import { accountProfileUpdateSchema, requestLoginCodeSchema, verifyLoginCodeSchema, type AccountProfile, type ErrorCode } from "@sudoku/shared";
 import { createAccountClient } from "../../../entities/account/api/account-client";
 import { ApiRequestError } from "../../../shared/api/http";
-import { gameStorageKey } from "../../../shared/config/server-address";
+import { readAccountToken, writeAccountToken } from "../../../shared/storage/account-session";
 import { colors } from "../../../shared/ui/theme";
 
 const messages: Partial<Record<ErrorCode, string>> = {
@@ -16,9 +15,11 @@ const messages: Partial<Record<ErrorCode, string>> = {
   username_taken: "Это имя для приглашений уже занято.",
 };
 
-export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: () => void }) {
+export function AccountAccess({ origin, onSaved }: {
+  origin: string;
+  onSaved: () => void;
+}) {
   const client = useMemo(() => createAccountClient(origin), [origin]);
-  const storageKey = gameStorageKey("sudoku-account-session", origin, null);
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState<{ token: string; profile: AccountProfile } | null>(null);
   const [restoreFailed, setRestoreFailed] = useState(false);
@@ -47,7 +48,7 @@ export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: ()
     } catch (error) {
       const code = error instanceof ApiRequestError ? error.code : null;
       if (code === "account_session_required") {
-        await SecureStore.deleteItemAsync(storageKey).catch(() => undefined);
+        await writeAccountToken(origin, null).catch(() => undefined);
         setSession(null);
         setRestoreFailed(false);
         setError("Сессия истекла. Войдите снова.");
@@ -64,8 +65,9 @@ export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: ()
   function restore() {
     return run(async () => {
       setRestoreFailed(true);
-      const saved = accountSessionTokenSchema.safeParse(await SecureStore.getItemAsync(storageKey));
-      if (saved.success) showProfile(saved.data, await client.profile(saved.data));
+      const saved = await readAccountToken(origin);
+      if (saved) showProfile(saved, await client.profile(saved));
+      else setSession(null);
       setRestoreFailed(false);
     });
   }
@@ -91,7 +93,7 @@ export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: ()
       setSentTo("");
       setCode("");
       try {
-        await SecureStore.setItemAsync(storageKey, result.token);
+        await writeAccountToken(origin, result.token);
       } catch {
         setError("Вход выполнен. Не удалось сохранить сессию на устройстве.");
       }
@@ -117,7 +119,7 @@ export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: ()
     void run(async () => {
       await client.logout(session.token);
       setSession(null);
-      await SecureStore.deleteItemAsync(storageKey);
+      await writeAccountToken(origin, null);
     });
   }
 
@@ -127,7 +129,7 @@ export function AccountAccess({ origin, onSaved }: { origin: string; onSaved: ()
 
   return (
     <>
-      <AccountButton label={session ? "Аккаунт" : "Войти в аккаунт"} onPress={() => setOpen(true)} />
+      <AccountButton label={session ? "Аккаунт" : "Войти в аккаунт"} onPress={() => { setOpen(true); if (session) void restore(); }} />
       <Modal visible={open} transparent animationType="none" onRequestClose={close}>
         <SafeAreaView style={styles.backdrop}>
           <KeyboardAvoidingView style={styles.center} behavior="height">

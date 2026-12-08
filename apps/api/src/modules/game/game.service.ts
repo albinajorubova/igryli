@@ -60,17 +60,25 @@ export const gameService = {
     return snapshot(game, seat);
   },
 
-  async create(input: GameSettingsInput, mode: SessionMode = "solo") {
+  async create(input: GameSettingsInput, mode: SessionMode = "solo", withCredential = false, accountId?: string) {
     const settings = gameSettingsSchema.parse(input);
     const generated = generatePuzzle(settings.difficulty);
     if (mode === "duo") {
       const playerCredential = newToken();
       const inviteToken = newToken();
-      const game = await gameRepository.createDuo(generated, settings, tokenHash(playerCredential), tokenHash(inviteToken));
+      const game = await gameRepository.createDuo(generated, settings, tokenHash(playerCredential), tokenHash(inviteToken), accountId);
       return { snapshot: await snapshot(game, 1), playerCredential, inviteToken };
     }
-    const game = await gameRepository.create(generated, settings);
-    return toSoloSnapshot(game);
+    const playerCredential = withCredential || accountId ? newToken() : undefined;
+    const game = await gameRepository.create(generated, settings, playerCredential && tokenHash(playerCredential), accountId);
+    const solo = toSoloSnapshot(game);
+    return withCredential && playerCredential ? { snapshot: solo, playerCredential } : solo;
+  },
+
+  async linkToAccount(id: string, credential: string, accountId: string): Promise<void> {
+    const result = await gameRepository.linkPlayer(id, tokenHash(credential), accountId);
+    if (result === "forbidden") throw gameError(403, "game_link_forbidden", "Valid player credential required");
+    if (result === "conflict") throw gameError(409, "game_already_linked", "Game seat or account is already linked");
   },
 
   async getById(id: string, credential?: string) {

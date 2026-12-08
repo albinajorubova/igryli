@@ -13,6 +13,7 @@ model Account {
   username    String?          @unique
   displayName String?
   sessions    AccountSession[]
+  gamePlayers GamePlayer[]
 }
 
 model LoginCode {
@@ -56,10 +57,14 @@ model GamePlayer {
   gameId         String
   seat           Int
   credentialHash String   @unique
+  accountId      String?
   joinedAt       DateTime @default(now())
   game           Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  account        Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
   @@unique([gameId, seat])
+  @@unique([gameId, accountId])
+  @@index([accountId])
 }
 
 model GameMove {

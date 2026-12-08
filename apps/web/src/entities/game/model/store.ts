@@ -25,6 +25,7 @@ import { checkResultMessage, checkResultTone, type MessageTone } from "./check-r
 import { useGameClock } from "./game-clock";
 import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type PlayMode, type PlaySettings } from "./play-settings";
 import { roomCredential, saveRoomCredential, saveRoomInvite } from "./room-credential";
+import { saveSoloCredential } from "./solo-credential";
 import { permanentRoomFailure } from "./room-live";
 import { useRoomSession } from "./room-session";
 
@@ -178,7 +179,9 @@ export const useGameStore = defineStore("game", () => {
     const requestEpoch = ++gameEpoch;
     let created: GameDto;
     try {
-      created = await gameApi.create(settings);
+      const { snapshot, playerCredential } = await gameApi.create(settings);
+      created = snapshot;
+      try { saveSoloCredential(snapshot.id, playerCredential); } catch { /* Guest play works without browser storage. */ }
     } catch (error) {
       if (requestEpoch === gameEpoch) status.value = "error";
       throw error;

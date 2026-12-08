@@ -32,7 +32,8 @@ test("solo store creates, edits, reloads, checks, resets and stops editing on co
   const store = useGameStore();
   let serverBoard = cloneBoard(PUZZLE);
   let writes = 0;
-  t.mock.method(gameApi, "create", async () => gameDto(serverBoard));
+  const playerCredential = "a".repeat(43);
+  t.mock.method(gameApi, "create", async () => ({ snapshot: { ...gameDto(serverBoard), mode: "solo" as const }, playerCredential }));
   t.mock.method(gameApi, "get", async () => gameDto(serverBoard));
   t.mock.method(gameApi, "save", async (_id: string, board: Board) => {
     writes += 1;
@@ -46,6 +47,7 @@ test("solo store creates, edits, reloads, checks, resets and stops editing on co
   });
 
   assert.equal(await store.start({ difficulty: "easy" }), "solo-flow");
+  assert.equal(values.get("sudoku-solo-player:solo-flow"), playerCredential);
   assert.equal(store.canEdit, true);
   store.select({ row: 0, col: 2 });
   await store.setValue(1);

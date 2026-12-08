@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { roomInviteLink } from "@/entities/game";
+import AccountAccess from "@/features/account/ui/AccountAccess.vue";
 import { useGamePage } from "../model/use-game-page";
 import GameToolbar from "@/widgets/game-toolbar/ui/GameToolbar.vue";
 import Keypad from "@/widgets/keypad/ui/Keypad.vue";
@@ -62,6 +63,7 @@ async function copyInvite(): Promise<void> {
     <button v-if="store.status === 'error'" type="button" @click="loadGame">Повторить загрузку</button>
 
     <template v-if="store.game && store.status === 'ready'">
+      <AccountAccess :key="store.game.id" />
       <GameToolbar />
       <SudokuGrid />
       <Keypad />

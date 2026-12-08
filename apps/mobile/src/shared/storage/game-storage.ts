@@ -13,6 +13,7 @@ export function createGameStorage(origin: string, legacyOrigin: string | null) {
   const playerKey = (id: string) => key(`sudoku-player-${id}`);
   const inviteKey = (id: string) => key(`sudoku-invite-${id}`);
   const soloStateKey = (id: string) => key(`sudoku-solo-${id}`);
+  const soloPlayerKey = (id: string) => key(`sudoku-solo-player-${id}`);
 
   async function readLastGameId(): Promise<StorageRead<string>> {
     try {
@@ -59,6 +60,10 @@ export function createGameStorage(origin: string, legacyOrigin: string | null) {
     await SecureStore.setItemAsync(playerKey(id), credential);
   }
 
+  function saveSoloCredential(id: string, credential: string): Promise<void> {
+    return SecureStore.setItemAsync(soloPlayerKey(id), credential);
+  }
+
   async function readRoomInvite(id: string): Promise<StorageRead<string>> {
     try {
       return { status: "ready", value: await SecureStore.getItemAsync(inviteKey(id)) };
@@ -72,5 +77,5 @@ export function createGameStorage(origin: string, legacyOrigin: string | null) {
   }
 
   return { readLastGameId, saveLastGameId, readSoloLocalState, saveSoloLocalState,
-    readRoomCredential, saveRoomCredential, readRoomInvite, saveRoomInvite };
+    readRoomCredential, saveRoomCredential, readRoomInvite, saveRoomInvite, saveSoloCredential };
 }

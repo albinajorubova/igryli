@@ -1,10 +1,11 @@
 import { playerSeatSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type GameSettings, type PlayerSeat } from "@sudoku/shared";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { parseGameRecord } from "./game.record";
 import { prepareMove } from "./move-rules";
 
 export const gameRepository = {
-  async create(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings) {
+  async create(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash?: string, accountId?: string) {
     const game = await prisma.game.create({
       data: {
         puzzle: input.puzzle,
@@ -12,12 +13,13 @@ export const gameRepository = {
         board: input.puzzle,
         difficulty: input.difficulty,
         settings,
+        ...(credentialHash ? { players: { create: { seat: 1, credentialHash, accountId } } } : {}),
       },
     });
     return parseGameRecord(game);
   },
 
-  async createDuo(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash: string, inviteTokenHash: string) {
+  async createDuo(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash: string, inviteTokenHash: string, accountId?: string) {
     const game = await prisma.game.create({
       data: {
         puzzle: input.puzzle,
@@ -27,7 +29,7 @@ export const gameRepository = {
         settings,
         mode: "duo",
         inviteTokenHash,
-        players: { create: { seat: 1, credentialHash } },
+        players: { create: { seat: 1, credentialHash, accountId } },
       },
     });
     return parseGameRecord(game);
@@ -40,6 +42,20 @@ export const gameRepository = {
 
   async findPlayer(gameId: string, credentialHash: string) {
     return prisma.gamePlayer.findFirst({ where: { gameId, credentialHash } });
+  },
+
+  async linkPlayer(gameId: string, credentialHash: string, accountId: string) {
+    try {
+      const { count } = await prisma.gamePlayer.updateMany({
+        where: { gameId, credentialHash, OR: [{ accountId: null }, { accountId }] },
+        data: { accountId },
+      });
+      if (count) return "linked";
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "conflict";
+      throw error;
+    }
+    return await gameRepository.findPlayer(gameId, credentialHash) ? "conflict" : "forbidden";
   },
 
   async findPlayers(gameId: string) {

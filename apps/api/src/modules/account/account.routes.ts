@@ -4,10 +4,13 @@ import {
   accountProfileSchema,
   accountProfileUpdateSchema,
   accountSessionTokenSchema,
+  linkAccountGameSchema,
   requestLoginCodeSchema,
   verifyLoginCodeSchema,
 } from "@sudoku/shared";
+import { z } from "zod";
 import { HttpError } from "../../lib/http-error";
+import { gameService } from "../game/game.service";
 import { accountService } from "./account.service";
 
 function sessionToken(header?: string): string {
@@ -44,6 +47,15 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
 
   app.post("/account/logout", async (request, reply) => {
     await accountService.logout(sessionToken(request.headers.authorization));
+    return reply.code(204).send();
+  });
+
+  app.post("/account/games/:id", async (request, reply) => {
+    const token = sessionToken(request.headers.authorization);
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    const { playerCredential } = linkAccountGameSchema.parse(request.body);
+    const account = await accountService.getProfile(token);
+    await gameService.linkToAccount(id, playerCredential, account.id);
     return reply.code(204).send();
   });
 }

@@ -12,19 +12,38 @@ const snapshot: SoloSnapshot = {
 };
 
 test("mobile client sends settings and validates a solo snapshot", async () => {
+  const playerCredential = "a".repeat(43);
   let sent: { url: string; method: string; body: unknown } | null = null;
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     sent = { url: String(input), method: init?.method ?? "", body: JSON.parse(String(init?.body)) as unknown };
-    return Response.json(snapshot, { status: 201 });
+    return Response.json({ snapshot, playerCredential }, { status: 201 });
   }) as typeof fetch;
   const client = createGameClient("http://10.0.2.2:3001", fetcher);
   const settings = gameSettingsSchema.parse({ difficulty: "easy" });
   const result = await client.createSolo(settings);
-  assert.equal(result.id, "game-1");
+  assert.equal(result.snapshot.id, "game-1");
+  assert.equal(result.playerCredential, playerCredential);
   assert.deepEqual(sent, {
     url: "http://10.0.2.2:3001/api/games", method: "POST",
-    body: { mode: "solo", settings },
+    body: { mode: "solo", settings, withCredential: true },
   });
+});
+
+test("mobile creation supplies account authorization for solo and rooms", async () => {
+  const token = "x".repeat(43);
+  const playerCredential = "y".repeat(43);
+  const settings = gameSettingsSchema.parse({ difficulty: "easy" });
+  const sent: string[] = [];
+  const client = createGameClient("https://api.example.test", async (_input, init) => {
+    sent.push(new Headers(init?.headers).get("Authorization") ?? "");
+    if (JSON.parse(String(init?.body)).mode === "solo") return Response.json({ snapshot, playerCredential });
+    const room = { ...snapshot, mode: "duo", settings, selfSeat: 1, remainingLives: 3, players: [{ seat: 1, joinedAt: snapshot.createdAt }] };
+    return Response.json({ snapshot: room, playerCredential, inviteToken: "z".repeat(43) });
+  });
+  await client.createSolo(settings, token);
+  await client.createRoom(settings, token);
+  await client.createRoom(settings);
+  assert.deepEqual(sent, [`Bearer ${token}`, `Bearer ${token}`, ""]);
 });
 
 test("mobile client rejects a public snapshot containing the solution", async () => {

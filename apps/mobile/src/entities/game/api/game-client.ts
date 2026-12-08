@@ -6,6 +6,7 @@ import {
   joinCredentialResponseSchema,
   joinGameResponseSchema,
   socketTicketResponseSchema,
+  soloCreateResponseSchema,
   soloSnapshotSchema,
   type Board,
   type CellMoveCommand,
@@ -28,11 +29,11 @@ export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch)
         },
       });
     },
-    createSolo(settings: GameSettings) {
-      return http.request("POST", "/api/games", soloSnapshotSchema, { body: { mode: "solo", settings } });
+    createSolo(settings: GameSettings, credential?: string) {
+      return http.request("POST", "/api/games", soloCreateResponseSchema, { credential, body: { mode: "solo", settings, withCredential: true } });
     },
-    createRoom(settings: GameSettings) {
-      return http.request("POST", "/api/games", duoCreateResponseSchema, { body: { mode: "duo", settings } });
+    createRoom(settings: GameSettings, credential?: string) {
+      return http.request("POST", "/api/games", duoCreateResponseSchema, { credential, body: { mode: "duo", settings } });
     },
     get(id: string, credential?: string) {
       return http.request("GET", gamePath(id), gameSnapshotSchema, { credential });
