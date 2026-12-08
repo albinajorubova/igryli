@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GameSettings from "@/features/start-game/ui/GameSettings.vue";
+import JoinRoom from "@/features/join-room/ui/JoinRoom.vue";
 import s from "./HomePage.module.scss";
 
 </script>
@@ -26,6 +27,7 @@ import s from "./HomePage.module.scss";
         <h2 :class="s.modeTitle">Два игрока</h2>
         <p :class="s.modeText">Пригласите друга в общую комнату и решайте одну сетку вместе.</p>
         <GameSettings session-mode="duo" />
+        <JoinRoom />
       </section>
     </div>
   </section>

@@ -18,6 +18,16 @@ export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch)
   const gamePath = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
   return {
+    checkHealth() {
+      return http.request("GET", "/health", {
+        parse(value) {
+          if (!value || typeof value !== "object" || !("ok" in value) || value.ok !== true) {
+            throw new Error("Invalid health response");
+          }
+          return value.ok;
+        },
+      });
+    },
     createSolo(settings: GameSettings) {
       return http.request("POST", "/api/games", soloSnapshotSchema, { body: { mode: "solo", settings } });
     },

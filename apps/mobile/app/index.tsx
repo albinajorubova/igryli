@@ -6,7 +6,9 @@ import { DIFFICULTIES, GIVEN_COUNTS, gameSettingsSchema, timeLimitSeconds, type 
 import { startSolo } from "../src/features/start-game/model/start-solo";
 import { startRoom } from "../src/features/start-game/model/start-room";
 import { parseInviteLink } from "../src/features/start-game/model/invite-link";
-import { readLastGameId, type StorageRead } from "../src/shared/storage/game-storage";
+import { useGameServices, type GameServices } from "../src/entities/game/api";
+import type { StorageRead } from "../src/shared/storage/game-storage";
+import { SettingsButton } from "../src/shared/ui/SettingsButton";
 import { colors } from "../src/shared/ui/theme";
 
 const difficultyLabels: Record<Difficulty, string> = { easy: "Легко", medium: "Средне", hard: "Сложно" };
@@ -17,6 +19,11 @@ const modeOptions: { value: PlayMode; title: string; detail: string }[] = [
 ];
 
 export default function HomeScreen() {
+  const services = useGameServices();
+  return <Home key={services.origin} services={services} />;
+}
+
+function Home({ services }: { services: GameServices }) {
   const [lastGame, setLastGame] = useState<StorageRead<string> | null>(null);
   const [starting, setStarting] = useState(false);
   const [message, setMessage] = useState("");
@@ -35,7 +42,7 @@ export default function HomeScreen() {
   async function refreshLastGame() {
     const version = ++storageVersion.current;
     setLastGame(null);
-    const result = await readLastGameId();
+    const result = await services.storage.readLastGameId();
     if (version === storageVersion.current) setLastGame(result);
   }
 
@@ -53,7 +60,7 @@ export default function HomeScreen() {
         difficulty, playMode, feedbackMode: playMode === "lives" ? "always" : feedback,
         hints: playMode !== "lives" && feedback === "check" && hints,
       });
-      const { id, savedForResume } = sessionMode === "solo" ? await startSolo(settings) : await startRoom(settings);
+      const { id, savedForResume } = await (sessionMode === "solo" ? startSolo : startRoom)(settings, services);
       if (savedForResume) {
         storageVersion.current += 1;
         setLastGame({ status: "ready", value: id });
@@ -72,7 +79,10 @@ export default function HomeScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.lead}>
           <Text style={styles.kicker}>СЕТКА 9 × 9</Text>
-          <Text style={styles.title}>Судоку</Text>
+          <View style={styles.row}>
+            <Text style={styles.title}>Судоку</Text>
+            <SettingsButton disabled={starting} onPress={() => router.push("/settings")} />
+          </View>
           <Text style={styles.description}>Выберите свой ритм. Цифры не должны повторяться в строке, столбце и квадрате 3 × 3.</Text>
         </View>
         {sessionMode === null ? (

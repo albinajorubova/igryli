@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as Linking from "expo-linking";
 import { ActivityIndicator, AppState, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DIGITS, MAX_LIVES, applyCommittedCell, gameSettingsSchema, isGivenCell, timeLimitSeconds,
   type Board, type CellValue, type CheckGameResult, type GameSnapshot, type PlayerSeat,
   type Position, type RoomSnapshot, type SoloSnapshot, type SocketEvent } from "@sudoku/shared";
-import { gameClient } from "../../src/entities/game/api";
+import { useGameServices, type GameServices } from "../../src/entities/game/api";
 import { RoomSocket, type RoomSocketState } from "../../src/entities/game/api/room-socket";
 import { GameTimer } from "../../src/entities/game/ui/GameTimer";
 import { SudokuBoard } from "../../src/entities/game/ui/SudokuBoard";
@@ -14,8 +14,8 @@ import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
 import { ApiRequestError } from "../../src/shared/api/http";
 import { mobileWebUrl } from "../../src/shared/config/runtime";
-import { readRoomCredential, readRoomInvite, readSoloLocalState, saveLastGameId, saveRoomCredential,
-  saveSoloLocalState, type SoloLocalState } from "../../src/shared/storage/game-storage";
+import type { SoloLocalState } from "../../src/shared/storage/game-storage";
+import { SettingsButton } from "../../src/shared/ui/SettingsButton";
 import { colors } from "../../src/shared/ui/theme";
 
 type ScreenState = { status: "loading" } | { status: "ready"; game: GameSnapshot } | { status: "error"; message: string };
@@ -46,6 +46,11 @@ function loadError(error: unknown): string {
 }
 
 export default function GameScreen() {
+  const services = useGameServices();
+  return <Game key={services.origin} {...services} />;
+}
+
+function Game({ gameClient, storage }: GameServices) {
   const params = useLocalSearchParams<{ id: string; invite?: string; unsaved?: string }>();
   const id = typeof params.id === "string" ? params.id : "";
   const incomingUrl = Linking.useURL();
@@ -141,7 +146,7 @@ export default function GameScreen() {
         setMessage(loadError(error));
       } else setMessage("Нет соединения с комнатой. Повторяем подключение.");
     });
-  }, [id, resyncRoom, setGame]);
+  }, [id, gameClient, resyncRoom, setGame]);
 
   const load = useCallback(async () => {
     const version = ++requestVersion.current;
@@ -161,7 +166,7 @@ export default function GameScreen() {
       return;
     }
     try {
-      const stored = await readRoomCredential(id);
+      const stored = await storage.readRoomCredential(id);
       const credentialReadFailed = stored.status === "error";
       let credential = stored.status === "ready" ? stored.value : null;
       if (invite && consumedInvite.current !== invite) {
@@ -170,7 +175,7 @@ export default function GameScreen() {
           const prepared = await gameClient.prepareJoin(id, invite);
           if (version !== requestVersion.current) return;
           credential = prepared.playerCredential;
-          await saveRoomCredential(id, credential);
+          await storage.saveRoomCredential(id, credential);
         }
         if (version !== requestVersion.current) return;
         await gameClient.join(id, invite, credential);
@@ -187,9 +192,9 @@ export default function GameScreen() {
       }
       if (version !== requestVersion.current) return;
       credentialRef.current = credential;
-      void saveLastGameId(id);
+      void storage.saveLastGameId(id);
       if (game.mode === "solo") {
-        const storedSolo = await readSoloLocalState(id);
+        const storedSolo = await storage.readSoloLocalState(id);
         if (version !== requestVersion.current) return;
         if (storedSolo.status === "error") setMessage("Локальные настройки не прочитаны. Используются настройки партии с сервера.");
         const fallback = gameSettingsSchema.parse({ difficulty: game.difficulty });
@@ -207,7 +212,7 @@ export default function GameScreen() {
         setGame(game);
         if (credential) connectRoom(credential);
         if (game.selfSeat === 1 && game.players.length === 1) {
-          const savedInvite = await readRoomInvite(id);
+          const savedInvite = await storage.readRoomInvite(id);
           if (version === requestVersion.current && savedInvite.status === "ready") setRoomInvite(savedInvite.value);
         } else setRoomInvite(null);
       }
@@ -216,7 +221,7 @@ export default function GameScreen() {
         error instanceof Error && error.message === "credential storage"
           ? "Не удалось прочитать доступ к комнате. Повторите попытку." : loadError(error) });
     }
-  }, [id, invite, connectRoom, setGame]);
+  }, [id, invite, gameClient, storage, connectRoom, setGame]);
 
   useEffect(() => {
     void load();
@@ -267,7 +272,7 @@ export default function GameScreen() {
       if (active && gameRef.current?.mode === "duo" && gameRef.current.revision === revision) setMarks(result);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [id, room?.revision, room?.settings.playMode]);
+  }, [id, gameClient, room?.revision, room?.settings.playMode]);
 
   useEffect(() => {
     if (!latestMove) return;
@@ -308,14 +313,14 @@ export default function GameScreen() {
         const nextLocal = { settings: local?.settings ?? gameSettingsSchema.parse({ difficulty: current.difficulty }),
           startedAt: Date.now(), remainingLives: MAX_LIVES };
         setLocal(nextLocal);
-        await saveSoloLocalState(id, nextLocal);
+        await storage.saveSoloLocalState(id, nextLocal);
         if (isCurrent()) setMessage("Сетка сброшена.");
       } else if (local && board[position.row][position.col] !== 0 &&
         feedback?.incorrectCells.some((cell) => cell.row === position.row && cell.col === position.col)) {
         const nextLocal = { ...local, remainingLives: Math.max(0, local.remainingLives - 1) };
         setLocal(nextLocal);
         // shortcut: solo lives are local, move them to the server for atomic board and lives updates.
-        await saveSoloLocalState(id, nextLocal);
+        await storage.saveSoloLocalState(id, nextLocal);
         if (isCurrent() && nextLocal.remainingLives === 0) setMessage("Жизни закончились. Сбросьте игру, чтобы начать заново.");
       }
     } catch {
@@ -411,6 +416,7 @@ export default function GameScreen() {
 
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={styles.safe}>
+      <Stack.Screen options={{ headerRight: () => <SettingsButton disabled={busy} onPress={() => router.push("/settings")} /> }} />
       <ScrollView contentContainerStyle={styles.content}>
         {state.status === "loading" && <ActivityIndicator accessibilityLabel="Загружаем игру" color={colors.accent} />}
         {state.status === "error" && <View style={styles.messageBox}>

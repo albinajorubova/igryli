@@ -24,7 +24,7 @@ export function useGameKeyboard(): void {
 
   function onKeydown(event: KeyboardEvent): void {
     const target = event.target;
-    if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
+    if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.closest("dialog[open]") || target.isContentEditable)) return;
     const action = gameKeyAction(event.key);
     if (!action) return;
     if (action.type === "value") {

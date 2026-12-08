@@ -37,7 +37,7 @@ a {
 
 .brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
@@ -50,7 +50,19 @@ a {
   text-transform: uppercase;
 }
 
-.brand span {
-  color: var(--color-muted);
-  font-size: var(--font-size-sm);
+.brand .brand-settings {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.brand .brand-settings:hover {
+  background: var(--color-related);
 }

@@ -1,0 +1,32 @@
+.form {
+  display: grid;
+  gap: 12px;
+  label {
+    font-weight: 600;
+  }
+
+  input {
+    min-width: 0;
+    min-height: 48px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 10px;
+    color: var(--color-ink);
+    background: var(--color-bg);
+  }
+
+  p {
+    margin: 0;
+    color: var(--color-muted);
+  }
+
+  .error {
+    color: var(--color-danger);
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
