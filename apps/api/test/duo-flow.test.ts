@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { boardSchema, cellMoveAckSchema, cloneBoard, duoCreateResponseSchema, joinCredentialResponseSchema, joinGameResponseSchema, roomSnapshotSchema, socketTicketResponseSchema, soloSnapshotSchema, timeLimitSeconds } from "@sudoku/shared";
+import { HttpStatus } from "../src/lib/http-status";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -19,7 +20,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   });
 
   const create = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
-  assert.equal(create.statusCode, 201);
+  assert.equal(create.statusCode, HttpStatus.CREATED);
   const creator = duoCreateResponseSchema.parse(create.json());
   ids.push(creator.snapshot.id);
   assert.equal(creator.snapshot.players.length, 1);
@@ -28,7 +29,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   const url = `/api/games/${creator.snapshot.id}`;
 
   const noCredential = await app.inject({ method: "GET", url });
-  assert.equal(noCredential.statusCode, 401);
+  assert.equal(noCredential.statusCode, HttpStatus.UNAUTHORIZED);
   assert.equal(noCredential.json().error, "unauthorized_player");
   const creatorRead = await app.inject({ method: "GET", url, headers: { authorization: `Bearer ${creator.playerCredential}` } });
   assert.equal(roomSnapshotSchema.parse(creatorRead.json()).selfSeat, 1);
@@ -36,14 +37,14 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   assert.equal(Object.hasOwn(creatorRead.json(), "inviteToken"), false);
 
   const invalidJoin = await app.inject({ method: "POST", url: `${url}/join`, payload: { inviteToken: "x".repeat(43) } });
-  assert.equal(invalidJoin.statusCode, 403);
+  assert.equal(invalidJoin.statusCode, HttpStatus.FORBIDDEN);
   assert.equal(invalidJoin.json().error, "invalid_invite");
 
   const joins = await Promise.all([1, 2].map(() => app.inject({
     method: "POST", url: `${url}/join`, payload: { inviteToken: creator.inviteToken },
   })));
-  assert.deepEqual(joins.map((response) => response.statusCode).sort(), [201, 409]);
-  const friend = joinGameResponseSchema.parse(joins.find((response) => response.statusCode === 201)?.json());
+  assert.deepEqual(joins.map((response) => response.statusCode).sort(), [HttpStatus.CREATED, HttpStatus.CONFLICT]);
+  const friend = joinGameResponseSchema.parse(joins.find((response) => response.statusCode === HttpStatus.CREATED)?.json());
   assert.ok("playerCredential" in friend);
   const friendRead = await app.inject({ method: "GET", url, headers: { authorization: `Bearer ${friend.playerCredential}` } });
   assert.equal(roomSnapshotSchema.parse(friendRead.json()).selfSeat, 2);
@@ -53,19 +54,19 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
     method: "POST", url: `${url}/join`, payload: { inviteToken: creator.inviteToken },
     headers: { authorization: `Bearer ${friend.playerCredential}` },
   });
-  assert.equal(repeatedJoin.statusCode, 200);
+  assert.equal(repeatedJoin.statusCode, HttpStatus.OK);
   assert.equal(Object.hasOwn(repeatedJoin.json(), "playerCredential"), false);
   const thirdJoin = await app.inject({ method: "POST", url: `${url}/join`, payload: { inviteToken: creator.inviteToken } });
-  assert.equal(thirdJoin.statusCode, 409);
+  assert.equal(thirdJoin.statusCode, HttpStatus.CONFLICT);
   assert.equal(thirdJoin.json().error, "room_full");
 
   const forgedSave = await app.inject({ method: "PATCH", url, payload: { board: creator.snapshot.board } });
-  assert.equal(forgedSave.statusCode, 401);
+  assert.equal(forgedSave.statusCode, HttpStatus.UNAUTHORIZED);
   const fullBoardSave = await app.inject({
     method: "PATCH", url, payload: { board: creator.snapshot.board },
     headers: { authorization: `Bearer ${creator.playerCredential}` },
   });
-  assert.equal(fullBoardSave.statusCode, 403);
+  assert.equal(fullBoardSave.statusCode, HttpStatus.FORBIDDEN);
   assert.equal(fullBoardSave.json().error, "full_board_write_forbidden");
 
   const cells = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
@@ -76,7 +77,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   assert.ok(first && second);
   const firstCommand = { ...first, value: 1, expectedValue: 0, mutationId: randomUUID() };
   const noCredentialMove = await app.inject({ method: "PATCH", url: `${url}/cells`, payload: firstCommand });
-  assert.equal(noCredentialMove.statusCode, 401);
+  assert.equal(noCredentialMove.statusCode, HttpStatus.UNAUTHORIZED);
   const given = creator.snapshot.puzzle.flatMap((row, rowIndex) => row.flatMap((value, colIndex) =>
     value !== 0 ? [{ row: rowIndex, col: colIndex, value }] : [],
   ))[0];
@@ -86,14 +87,14 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
       value: given.value === 1 ? 2 : 1, expectedValue: given.value, mutationId: randomUUID() },
     headers: { authorization: `Bearer ${creator.playerCredential}` },
   });
-  assert.equal(immutable.statusCode, 422);
+  assert.equal(immutable.statusCode, HttpStatus.UNPROCESSABLE_ENTITY);
   assert.equal(immutable.json().error, "immutable_given");
 
   const move = await app.inject({
     method: "PATCH", url: `${url}/cells`, payload: firstCommand,
     headers: { authorization: `Bearer ${creator.playerCredential}` },
   });
-  assert.equal(move.statusCode, 200);
+  assert.equal(move.statusCode, HttpStatus.OK);
   assert.equal(cellMoveAckSchema.parse(move.json()).revision, 1);
   const retry = await app.inject({
     method: "PATCH", url: `${url}/cells`, payload: firstCommand,
@@ -104,7 +105,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
     method: "PATCH", url: `${url}/cells`, payload: { ...first, value: 2, expectedValue: 0, mutationId: randomUUID() },
     headers: { authorization: `Bearer ${friend.playerCredential}` },
   });
-  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.statusCode, HttpStatus.CONFLICT);
   assert.equal(stale.json().error, "stale_cell");
   assert.equal(stale.json().snapshot.board[first.row][first.col], 1);
   const otherCell = await app.inject({
@@ -116,7 +117,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
     method: "PATCH", url: `${url}/cells`, payload: { ...firstCommand, value: 3 },
     headers: { authorization: `Bearer ${creator.playerCredential}` },
   });
-  assert.equal(reusedMutationId.statusCode, 409);
+  assert.equal(reusedMutationId.statusCode, HttpStatus.CONFLICT);
   assert.equal(reusedMutationId.json().error, "mutation_id_reused");
   const afterMoves = await app.inject({ method: "GET", url, headers: { authorization: `Bearer ${friend.playerCredential}` } });
   assert.equal(afterMoves.json().board[first.row][first.col], 1);
@@ -124,19 +125,19 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   assert.equal(afterMoves.json().revision, 2);
 
   const noCheckCredential = await app.inject({ method: "POST", url: `${url}/check`, payload: {} });
-  assert.equal(noCheckCredential.statusCode, 401);
+  assert.equal(noCheckCredential.statusCode, HttpStatus.UNAUTHORIZED);
   const check = await app.inject({
     method: "POST", url: `${url}/check`, payload: {},
     headers: { authorization: `Bearer ${friend.playerCredential}` },
   });
-  assert.equal(check.statusCode, 200);
+  assert.equal(check.statusCode, HttpStatus.OK);
 
   const noTicketCredential = await app.inject({ method: "POST", url: `${url}/socket-ticket` });
-  assert.equal(noTicketCredential.statusCode, 401);
+  assert.equal(noTicketCredential.statusCode, HttpStatus.UNAUTHORIZED);
   const ticketResponse = await app.inject({
     method: "POST", url: `${url}/socket-ticket`, headers: { authorization: `Bearer ${friend.playerCredential}` },
   });
-  assert.equal(ticketResponse.statusCode, 201);
+  assert.equal(ticketResponse.statusCode, HttpStatus.CREATED);
   const ticket = socketTicketResponseSchema.parse(ticketResponse.json());
   assert.equal(consumeSocketTicket(creator.snapshot.id, ticket.ticket), 2);
   assert.equal(consumeSocketTicket(creator.snapshot.id, ticket.ticket), null);
@@ -169,33 +170,33 @@ test("a prepared room credential can confirm again after a lost response", { ski
     headers: credential ? { authorization: `Bearer ${credential}` } : undefined,
   });
 
-  assert.equal((await prepare("x".repeat(43))).statusCode, 403);
-  assert.equal((await confirm()).statusCode, 401);
+  assert.equal((await prepare("x".repeat(43))).statusCode, HttpStatus.FORBIDDEN);
+  assert.equal((await confirm()).statusCode, HttpStatus.UNAUTHORIZED);
   const prepared = await prepare(inviteToken);
-  assert.equal(prepared.statusCode, 200);
+  assert.equal(prepared.statusCode, HttpStatus.OK);
   assert.equal(prepared.headers["cache-control"], "no-store");
   const { playerCredential } = joinCredentialResponseSchema.parse(prepared.json());
   const other = joinCredentialResponseSchema.parse((await prepare(inviteToken)).json()).playerCredential;
-  assert.equal((await read(playerCredential)).statusCode, 401);
+  assert.equal((await read(playerCredential)).statusCode, HttpStatus.UNAUTHORIZED);
   assert.equal(roomSnapshotSchema.parse((await read(creator)).json()).players.length, 1);
 
   const simultaneous = await Promise.all([confirm(playerCredential), confirm(playerCredential)]);
-  assert.deepEqual(simultaneous.map((response) => response.statusCode).sort(), [200, 201]);
+  assert.deepEqual(simultaneous.map((response) => response.statusCode).sort(), [HttpStatus.OK, HttpStatus.CREATED]);
   // The client may have received neither confirmation response.
   const retry = await confirm(playerCredential);
-  assert.equal(retry.statusCode, 200);
+  assert.equal(retry.statusCode, HttpStatus.OK);
   const retried = joinGameResponseSchema.parse(retry.json());
   assert.ok("snapshot" in retried);
   assert.equal(retried.snapshot.selfSeat, 2);
   assert.equal(Object.hasOwn(retry.json(), "playerCredential"), false);
   assert.equal(roomSnapshotSchema.parse((await read(playerCredential)).json()).players.length, 2);
-  assert.equal((await confirm(other)).statusCode, 409);
+  assert.equal((await confirm(other)).statusCode, HttpStatus.CONFLICT);
 });
 
 test("concurrent room moves merge across cells and conflict on the same cell", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
   const app = await buildApp();
   const created = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
-  assert.equal(created.statusCode, 201);
+  assert.equal(created.statusCode, HttpStatus.CREATED);
   const creator = duoCreateResponseSchema.parse(created.json());
   const id = creator.snapshot.id;
   t.after(async () => {
@@ -220,15 +221,15 @@ test("concurrent room moves merge across cells and conflict on the same cell", {
     submit(creator.playerCredential, first, 1),
     submit(friend.playerCredential, second, 2),
   ]);
-  assert.deepEqual(independent.map((response) => response.statusCode), [200, 200]);
+  assert.deepEqual(independent.map((response) => response.statusCode), [HttpStatus.OK, HttpStatus.OK]);
   assert.deepEqual(independent.map((response) => response.json().revision).sort(), [1, 2]);
   const collision = await Promise.all([
     submit(creator.playerCredential, third, 3),
     submit(friend.playerCredential, third, 4),
   ]);
-  assert.deepEqual(collision.map((response) => response.statusCode).sort(), [200, 409]);
-  const winner = collision.find((response) => response.statusCode === 200);
-  const loser = collision.find((response) => response.statusCode === 409);
+  assert.deepEqual(collision.map((response) => response.statusCode).sort(), [HttpStatus.OK, HttpStatus.CONFLICT]);
+  const winner = collision.find((response) => response.statusCode === HttpStatus.OK);
+  const loser = collision.find((response) => response.statusCode === HttpStatus.CONFLICT);
   assert.ok(winner && loser);
   assert.equal(loser.json().error, "stale_cell");
   assert.equal(loser.json().snapshot.board[third.row][third.col], winner.json().value);
@@ -262,7 +263,7 @@ test("a final cell move persists completion for both seats and remains idempoten
   const command = { ...last, expectedValue: 0, value: solution[last.row][last.col], mutationId: randomUUID() };
   const headers = { authorization: `Bearer ${creator.playerCredential}` };
   const finalMove = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, payload: command, headers });
-  assert.equal(finalMove.statusCode, 200);
+  assert.equal(finalMove.statusCode, HttpStatus.OK);
   const { isComplete, completedAt } = cellMoveAckSchema.parse(finalMove.json());
   assert.equal(isComplete, true);
   assert.ok(completedAt);
@@ -289,7 +290,7 @@ test("duo settings persist and shared lives survive reload and move retries", { 
   const app = await buildApp();
   const settings = { difficulty: "easy", playMode: "lives", feedbackMode: "always", hints: false };
   const created = await app.inject({ method: "POST", url: "/api/games", payload: { mode: "duo", settings } });
-  assert.equal(created.statusCode, 201);
+  assert.equal(created.statusCode, HttpStatus.CREATED);
   const creator = duoCreateResponseSchema.parse(created.json());
   const id = creator.snapshot.id;
   t.after(async () => { await prisma.game.delete({ where: { id } }); await app.close(); await prisma.$disconnect(); });
@@ -304,7 +305,7 @@ test("duo settings persist and shared lives survive reload and move retries", { 
     const correct = solution[cell.row][cell.col];
     const command = { ...cell, value: correct === 1 ? 2 : 1, expectedValue: 0, mutationId: randomUUID() };
     const move = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
-    assert.equal(move.statusCode, 200);
+    assert.equal(move.statusCode, HttpStatus.OK);
     assert.equal(cellMoveAckSchema.parse(move.json()).remainingLives, 2 - index);
     const retry = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
     assert.deepEqual(retry.json(), move.json());
@@ -313,7 +314,7 @@ test("duo settings persist and shared lives survive reload and move retries", { 
   assert.equal(roomSnapshotSchema.parse(loaded.json()).remainingLives, 0);
   const blocked = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers,
     payload: { ...empty[3], value: 1, expectedValue: 0, mutationId: randomUUID() } });
-  assert.equal(blocked.statusCode, 409);
+  assert.equal(blocked.statusCode, HttpStatus.CONFLICT);
 });
 
 test("timed duo rejects a move after the shared deadline", { skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration" }, async (t) => {
@@ -331,6 +332,6 @@ test("timed duo rejects a move after the shared deadline", { skip: !databaseUrl 
   const move = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`,
     headers: { authorization: `Bearer ${creator.playerCredential}` },
     payload: { ...cell, value: 1, expectedValue: 0, mutationId: randomUUID() } });
-  assert.equal(move.statusCode, 409);
+  assert.equal(move.statusCode, HttpStatus.CONFLICT);
   assert.equal(move.json().error, "game_complete");
 });

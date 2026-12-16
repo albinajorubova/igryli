@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import type { FastifyInstance } from "fastify";
 import type { CellMoveAck, PlayerSeat, RoomSnapshot, SocketEvent } from "@sudoku/shared";
 import { consumeSocketTicket } from "./socket-ticket";
+import { HttpStatus } from "../../lib/http-status";
 
 type RoomEvent = { event: SocketEvent; gameId?: string };
 type Peer = { socket: Socket; seat: PlayerSeat; gameId?: string; queued: RoomEvent[]; input: Buffer };
@@ -122,9 +123,9 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
   heartbeat.unref();
   const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
     const match = /^\/api\/games\/([^/?]+)\/live$/.exec(request.url ?? "");
-    if (!match) return reject(socket, 404, "Not Found");
+    if (!match) return reject(socket, HttpStatus.NOT_FOUND, "Not Found");
     let id: string;
-    try { id = decodeURIComponent(match[1]); } catch { return reject(socket, 404, "Not Found"); }
+    try { id = decodeURIComponent(match[1]); } catch { return reject(socket, HttpStatus.NOT_FOUND, "Not Found"); }
     const protocols = (request.headers["sec-websocket-protocol"] ?? "").split(",").map((item) => item.trim());
     const ticket = protocols.find((item) => /^ticket\.[A-Za-z0-9_-]{43}$/.test(item))?.slice(7);
     const key = request.headers["sec-websocket-key"];
@@ -133,12 +134,12 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
       request.headers.upgrade?.toLowerCase() !== "websocket" ||
       request.headers["sec-websocket-version"] !== "13" || typeof key !== "string" ||
       Buffer.from(key, "base64").length !== 16 || !protocols.includes("sudoku.v1") || !ticket) {
-      return reject(socket, 401, "Unauthorized");
+      return reject(socket, HttpStatus.UNAUTHORIZED, "Unauthorized");
     }
     const seat = consumeSocketTicket(id, ticket);
-    if (!seat) return reject(socket, 401, "Unauthorized");
+    if (!seat) return reject(socket, HttpStatus.UNAUTHORIZED, "Unauthorized");
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: sudoku.v1\r\n\r\n`);
+    socket.write(`HTTP/1.1 ${HttpStatus.SWITCHING_PROTOCOLS} Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: sudoku.v1\r\n\r\n`);
     socket.setKeepAlive(true);
     const peer: Peer = { socket, seat, queued: [], input: Buffer.alloc(0) };
     const room = rooms.get(id) ?? new Set<Peer>();

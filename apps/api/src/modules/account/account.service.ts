@@ -2,12 +2,15 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { writeFile } from "node:fs/promises";
 import { Prisma } from "@prisma/client";
 import type { AccountProfileUpdate } from "@sudoku/shared";
+import { z } from "zod";
 import { config } from "../../config";
 import { HttpError } from "../../lib/http-error";
 import { prisma } from "../../lib/prisma";
+import { HttpStatus } from "../../lib/http-status";
 
 const profile = { id: true, email: true, username: true, displayName: true } as const;
 const minute = 60_000;
+const resendReceiptSchema = z.object({ id: z.string().min(1) });
 
 function codeHash(secret: string, email: string, code: string): string {
   return createHmac("sha256", secret).update(`${email}:${code}`).digest("hex");
@@ -18,11 +21,11 @@ function tokenHash(token: string): string {
 }
 
 function loginUnavailable(): HttpError {
-  return new HttpError(503, "Email login is unavailable", "email_login_unavailable");
+  return new HttpError(HttpStatus.SERVICE_UNAVAILABLE, "Email login is unavailable", "email_login_unavailable");
 }
 
 function unauthorized(): HttpError {
-  return new HttpError(401, "Account session required", "account_session_required");
+  return new HttpError(HttpStatus.UNAUTHORIZED, "Account session required", "account_session_required");
 }
 
 export const accountService = {
@@ -30,7 +33,7 @@ export const accountService = {
     const { ACCOUNT_CODE_SECRET: secret, ACCOUNT_EMAIL_FROM: from, RESEND_API_KEY: apiKey, ACCOUNT_EMAIL_LOCAL_FILE: localFile } = config;
     if (!secret || (!localFile && (!from || !apiKey))) throw loginUnavailable();
     if (localFile && !email.endsWith(".test")) {
-      throw new HttpError(400, "Local login requires a .test email", "local_login_requires_test_email");
+      throw new HttpError(HttpStatus.BAD_REQUEST, "Local login requires a .test email", "local_login_requires_test_email");
     }
 
     const code = randomInt(100_000_000).toString().padStart(8, "0");
@@ -45,7 +48,7 @@ export const accountService = {
     const inserted = await prisma.loginCode.createMany({ data: { email, ...data }, skipDuplicates: true });
     if (!inserted.count) {
       const updated = await prisma.loginCode.updateMany({ where: { email, resendAfter: { lte: now } }, data });
-      if (!updated.count) throw new HttpError(429, "Wait before requesting another code", "login_code_cooldown");
+      if (!updated.count) throw new HttpError(HttpStatus.TOO_MANY_REQUESTS, "Wait before requesting another code", "login_code_cooldown");
     }
 
     if (localFile) {
@@ -66,8 +69,12 @@ export const accountService = {
       }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
-    await response?.body?.cancel().catch(() => undefined);
-    if (!response?.ok) throw loginUnavailable();
+    if (!response?.ok) {
+      await response?.body?.cancel().catch(() => undefined);
+      throw loginUnavailable();
+    }
+    const receipt: unknown = await response.json().catch(() => undefined);
+    if (!resendReceiptSchema.safeParse(receipt).success) throw loginUnavailable();
   },
 
   async verifyCode(email: string, code: string) {
@@ -92,7 +99,7 @@ export const accountService = {
       await tx.accountSession.create({ data: { tokenHash: tokenHash(token), accountId: account.id, expiresAt } });
       return account;
     });
-    if (!account) throw new HttpError(401, "Invalid or expired login code", "invalid_login_code");
+    if (!account) throw new HttpError(HttpStatus.UNAUTHORIZED, "Invalid or expired login code", "invalid_login_code");
     return { account, token, expiresAt: expiresAt.toISOString() };
   },
 
@@ -123,7 +130,7 @@ export const accountService = {
       return await prisma.account.update({ where: { id }, data, select: profile });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw new HttpError(409, "Username is already taken", "username_taken");
+        throw new HttpError(HttpStatus.CONFLICT, "Username is already taken", "username_taken");
       }
       throw error;
     }

@@ -4,6 +4,7 @@ import { cloneBoard, soloSnapshotSchema, type Board, type GameSettings } from "@
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import type { GameRecord } from "../src/modules/game/game.record";
 import { gameRepository } from "../src/modules/game/game.repository";
+import { HttpStatus } from "../src/lib/http-status";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? process.env.DATABASE_URL ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -42,7 +43,7 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
 
   const settings = { difficulty: "easy", playMode: "timed", feedbackMode: "check", hints: true };
   const created = await app.inject({ method: "POST", url: "/api/games", payload: { mode: "solo", settings } });
-  assert.equal(created.statusCode, 201);
+  assert.equal(created.statusCode, HttpStatus.CREATED);
   assert.equal(soloSnapshotSchema.safeParse(created.json()).success, true);
   assert.deepEqual(created.json().settings, settings);
   assert.equal(Object.hasOwn(created.json(), "solution"), false);
@@ -50,29 +51,29 @@ test("solo HTTP flow creates, saves, reloads, checks, resets and completes witho
   const edited = cloneBoard(PUZZLE);
   edited[0][0] = 5;
   const save = await app.inject({ method: "PATCH", url: "/api/games/solo-flow", payload: { board: edited, revision: 0 } });
-  assert.equal(save.statusCode, 200);
+  assert.equal(save.statusCode, HttpStatus.OK);
   assert.equal(save.json().revision, 1);
   const reloaded = await app.inject({ method: "GET", url: "/api/games/solo-flow" });
   assert.deepEqual(reloaded.json().board, edited);
   assert.deepEqual(reloaded.json().settings, settings);
 
   const checked = await app.inject({ method: "POST", url: "/api/games/solo-flow/check", payload: { board: edited } });
-  assert.equal(checked.statusCode, 200);
+  assert.equal(checked.statusCode, HttpStatus.OK);
   assert.equal(checked.json().isCorrect, false);
 
   const changedGiven = cloneBoard(edited);
   changedGiven[0][2] = 1;
   const rejected = await app.inject({ method: "PATCH", url: "/api/games/solo-flow", payload: { board: changedGiven, revision: 1 } });
-  assert.equal(rejected.statusCode, 400);
+  assert.equal(rejected.statusCode, HttpStatus.BAD_REQUEST);
   assert.deepEqual(persisted.board, edited);
 
   const reset = await app.inject({ method: "PATCH", url: "/api/games/solo-flow", payload: { board: PUZZLE, revision: 1 } });
-  assert.equal(reset.statusCode, 200);
+  assert.equal(reset.statusCode, HttpStatus.OK);
   const afterReset = await app.inject({ method: "GET", url: "/api/games/solo-flow" });
   assert.deepEqual(afterReset.json().board, PUZZLE);
 
   const solved = await app.inject({ method: "PATCH", url: "/api/games/solo-flow", payload: { board: SOLUTION, revision: 2 } });
-  assert.equal(solved.statusCode, 200);
+  assert.equal(solved.statusCode, HttpStatus.OK);
   const complete = await app.inject({ method: "POST", url: "/api/games/solo-flow/check", payload: { board: SOLUTION } });
   assert.equal(complete.json().isCorrect, true);
   assert.equal(complete.json().isComplete, true);
@@ -99,20 +100,20 @@ test("concurrent solo saves preserve the winner and a stale check cannot overwri
   const second = cloneBoard(PUZZLE);
   second[0][1] = 3;
 
-  assert.equal((await save(first)).statusCode, 400);
+  assert.equal((await save(first)).statusCode, HttpStatus.BAD_REQUEST);
   const saves = await Promise.all([save(first, 0), save(second, 0)]);
-  assert.deepEqual(saves.map((response) => response.statusCode).sort(), [200, 409]);
-  const winner = soloSnapshotSchema.parse(saves.find((response) => response.statusCode === 200)?.json());
+  assert.deepEqual(saves.map((response) => response.statusCode).sort(), [HttpStatus.OK, HttpStatus.CONFLICT]);
+  const winner = soloSnapshotSchema.parse(saves.find((response) => response.statusCode === HttpStatus.OK)?.json());
   assert.equal(winner.revision, 1);
-  assert.equal(saves.find((response) => response.statusCode === 409)?.json().error, "stale_board");
+  assert.equal(saves.find((response) => response.statusCode === HttpStatus.CONFLICT)?.json().error, "stale_board");
 
   const retry = await save(winner.board, 0);
-  assert.equal(retry.statusCode, 200);
+  assert.equal(retry.statusCode, HttpStatus.OK);
   assert.equal(retry.json().revision, 1);
-  assert.equal((await save(PUZZLE, 0)).statusCode, 409);
+  assert.equal((await save(PUZZLE, 0)).statusCode, HttpStatus.CONFLICT);
 
   const checked = await app.inject({ method: "POST", url: `${url}/check`, payload: { board: SOLUTION } });
-  assert.equal(checked.statusCode, 200);
+  assert.equal(checked.statusCode, HttpStatus.OK);
   assert.equal(checked.json().isCorrect, true);
   const current = soloSnapshotSchema.parse((await app.inject({ method: "GET", url })).json());
   assert.deepEqual(current.board, winner.board);
@@ -120,7 +121,7 @@ test("concurrent solo saves preserve the winner and a stale check cannot overwri
   assert.equal(current.revision, 1);
 
   const resolved = await save(SOLUTION, current.revision);
-  assert.equal(resolved.statusCode, 200);
+  assert.equal(resolved.statusCode, HttpStatus.OK);
   assert.equal(resolved.json().isComplete, true);
   assert.equal(resolved.json().revision, 2);
 });

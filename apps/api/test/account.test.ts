@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { accountLoginResponseSchema, accountProfileSchema } from "@sudoku/shared";
+import { HttpStatus } from "../src/lib/http-status";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? process.env.DATABASE_URL ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -21,11 +22,11 @@ test("account routes reject invalid input and missing credentials", async (t) =>
   t.after(() => app.close());
 
   const request = await app.inject({ method: "POST", url: "/api/account/login-code", payload: { email: "invalid" } });
-  assert.equal(request.statusCode, 400);
+  assert.equal(request.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(request.headers["cache-control"], "no-store");
   const login = await app.inject({ method: "POST", url: "/api/account/login", payload: { email: "test@example.com", code: 12345678 } });
-  assert.equal(login.statusCode, 400);
-  assert.equal((await app.inject({ method: "GET", url: "/api/account" })).statusCode, 401);
+  assert.equal(login.statusCode, HttpStatus.BAD_REQUEST);
+  assert.equal((await app.inject({ method: "GET", url: "/api/account" })).statusCode, HttpStatus.UNAUTHORIZED);
 });
 
 test("email login consumes a code once and returns the same account on another device", {
@@ -37,15 +38,16 @@ test("email login consumes a code once and returns the same account on another d
   const secondEmail = `second-${unique}@example.com`;
   const username = `player_${unique}`;
   const codes = new Map<string, string>();
-  let deliveryFails = false;
+  let deliveryStatus: number = HttpStatus.OK;
+  let deliveryReceipt: object = { id: "test-resend-id" };
   const deliver = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.resend.com/emails");
     const body = JSON.parse(String(init.body));
     const code = body.text.match(/\b[0-9]{8}\b/)?.[0];
     assert.ok(code);
-    if (deliveryFails) return new Response(null, { status: 500 });
+    if (deliveryStatus !== HttpStatus.OK || !("id" in deliveryReceipt)) return Response.json(deliveryReceipt, { status: deliveryStatus });
     codes.set(body.to[0], code);
-    return new Response(null, { status: 200 });
+    return Response.json(deliveryReceipt);
   });
   t.after(async () => {
     const where = { email: { in: [email, secondEmail] } };
@@ -63,51 +65,55 @@ test("email login consumes a code once and returns the same account on another d
   });
 
   const sends = await Promise.all([post("login-code", { email }), post("login-code", { email: email.toUpperCase() })]);
-  assert.deepEqual(sends.map((response) => response.statusCode).sort(), [204, 429]);
+  assert.deepEqual(sends.map((response) => response.statusCode).sort(), [HttpStatus.NO_CONTENT, HttpStatus.TOO_MANY_REQUESTS]);
   assert.equal(deliver.mock.callCount(), 1);
-  assert.equal(sends.find((response) => response.statusCode === 204)?.body, "");
+  assert.equal(sends.find((response) => response.statusCode === HttpStatus.NO_CONTENT)?.body, "");
   const wrongCode = codes.get(email) === "00000000" ? "00000001" : "00000000";
-  assert.equal((await login(email, wrongCode)).statusCode, 401);
+  assert.equal((await login(email, wrongCode)).statusCode, HttpStatus.UNAUTHORIZED);
 
   const logins = await Promise.all([login(email), login(email)]);
-  assert.deepEqual(logins.map((response) => response.statusCode).sort(), [200, 401]);
-  const first = accountLoginResponseSchema.parse(logins.find((response) => response.statusCode === 200)?.json());
+  assert.deepEqual(logins.map((response) => response.statusCode).sort(), [HttpStatus.OK, HttpStatus.UNAUTHORIZED]);
+  const first = accountLoginResponseSchema.parse(logins.find((response) => response.statusCode === HttpStatus.OK)?.json());
   assert.equal(first.account.email, email);
   assert.equal(first.account.username, null);
-  assert.equal((await updateProfile(first.token, "!")).statusCode, 400);
+  assert.equal((await updateProfile(first.token, "!")).statusCode, HttpStatus.BAD_REQUEST);
   const updated = accountProfileSchema.parse((await updateProfile(first.token, username.toUpperCase())).json());
   assert.equal(updated.username, username);
   assert.equal(updated.displayName, "Игрок");
 
   await prisma.loginCode.update({ where: { email }, data: { resendAfter: new Date(0) } });
-  assert.equal((await post("login-code", { email })).statusCode, 204);
+  assert.equal((await post("login-code", { email })).statusCode, HttpStatus.NO_CONTENT);
   const otherDevice = accountLoginResponseSchema.parse((await login(email)).json());
   assert.deepEqual(otherDevice.account, updated);
   assert.notEqual(otherDevice.token, first.token);
-  assert.equal((await app.inject({ method: "POST", url: "/api/account/logout", headers: { authorization: `Bearer ${first.token}` } })).statusCode, 204);
-  assert.equal((await getProfile(first.token)).statusCode, 401);
+  assert.equal((await app.inject({ method: "POST", url: "/api/account/logout", headers: { authorization: `Bearer ${first.token}` } })).statusCode, HttpStatus.NO_CONTENT);
+  assert.equal((await getProfile(first.token)).statusCode, HttpStatus.UNAUTHORIZED);
   assert.deepEqual((await getProfile(otherDevice.token)).json(), updated);
 
-  deliveryFails = true;
-  assert.equal((await post("login-code", { email: secondEmail })).statusCode, 503);
-  assert.equal((await post("login-code", { email: secondEmail })).statusCode, 429);
+  deliveryStatus = HttpStatus.INTERNAL_SERVER_ERROR;
+  assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.SERVICE_UNAVAILABLE);
+  assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.TOO_MANY_REQUESTS);
   await prisma.loginCode.update({ where: { email: secondEmail }, data: { resendAfter: new Date(0) } });
-  deliveryFails = false;
-  assert.equal((await post("login-code", { email: secondEmail })).statusCode, 204);
+  deliveryStatus = HttpStatus.OK;
+  deliveryReceipt = {};
+  assert.equal((await post("login-code", { email: secondEmail })).json().error, "email_login_unavailable");
+  await prisma.loginCode.update({ where: { email: secondEmail }, data: { resendAfter: new Date(0) } });
+  deliveryReceipt = { id: "test-resend-id" };
+  assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.NO_CONTENT);
   for (let attempt = 0; attempt < 5; attempt++) {
     const wrong = codes.get(secondEmail) === "00000000" ? "00000001" : "00000000";
-    assert.equal((await login(secondEmail, wrong)).statusCode, 401);
+    assert.equal((await login(secondEmail, wrong)).statusCode, HttpStatus.UNAUTHORIZED);
   }
-  assert.equal((await login(secondEmail)).statusCode, 401);
+  assert.equal((await login(secondEmail)).statusCode, HttpStatus.UNAUTHORIZED);
   await prisma.loginCode.update({ where: { email: secondEmail }, data: { attempts: 5, expiresAt: new Date(0) } });
-  assert.equal((await login(secondEmail)).statusCode, 401);
+  assert.equal((await login(secondEmail)).statusCode, HttpStatus.UNAUTHORIZED);
   await prisma.loginCode.update({ where: { email: secondEmail }, data: { resendAfter: new Date(0) } });
-  assert.equal((await post("login-code", { email: secondEmail })).statusCode, 204);
+  assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.NO_CONTENT);
   const second = accountLoginResponseSchema.parse((await login(secondEmail)).json());
-  assert.equal((await updateProfile(second.token, username)).statusCode, 409);
+  assert.equal((await updateProfile(second.token, username)).statusCode, HttpStatus.CONFLICT);
 
   await prisma.accountSession.updateMany({ where: { accountId: second.account.id }, data: { expiresAt: new Date(0) } });
-  assert.equal((await getProfile(second.token)).statusCode, 401);
+  assert.equal((await getProfile(second.token)).statusCode, HttpStatus.UNAUTHORIZED);
 });
 
 test("local email mode writes the code to a file only for a test address", {
@@ -131,19 +137,19 @@ test("local email mode writes the code to a file only for a test address", {
 
   const request = (email: string) => app.inject({ method: "POST", url: "/api/account/login-code", payload: { email } });
   const rejected = await request("player@example.com");
-  assert.equal(rejected.statusCode, 400);
+  assert.equal(rejected.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(rejected.json().error, "local_login_requires_test_email");
   await assert.rejects(readFile(file), { code: "ENOENT" });
 
   const local = await request(email);
-  assert.equal(local.statusCode, 204);
+  assert.equal(local.statusCode, HttpStatus.NO_CONTENT);
   assert.equal(local.body, "");
   const contents = await readFile(file, "utf8");
   assert.ok(contents.includes(email));
   const code = contents.match(/Код: ([0-9]{8})/)?.[1];
   assert.ok(code);
   const login = await app.inject({ method: "POST", url: "/api/account/login", payload: { email, code } });
-  assert.equal(login.statusCode, 200);
+  assert.equal(login.statusCode, HttpStatus.OK);
   assert.equal(accountLoginResponseSchema.parse(login.json()).account.email, email);
   assert.equal(deliver.mock.callCount(), 0);
 });

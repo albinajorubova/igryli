@@ -13,10 +13,11 @@ import { z } from "zod";
 import { HttpError } from "../../lib/http-error";
 import { gameService } from "../game/game.service";
 import { accountService } from "./account.service";
+import { HttpStatus } from "../../lib/http-status";
 
 function sessionToken(header?: string): string {
   const token = accountSessionTokenSchema.safeParse(header?.startsWith("Bearer ") ? header.slice(7) : undefined);
-  if (!token.success) throw new HttpError(401, "Account session required", "account_session_required");
+  if (!token.success) throw new HttpError(HttpStatus.UNAUTHORIZED, "Account session required", "account_session_required");
   return token.data;
 }
 
@@ -28,7 +29,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   app.post("/account/login-code", async (request, reply) => {
     const { email } = requestLoginCodeSchema.parse(request.body);
     await accountService.requestCode(email);
-    return reply.code(204).send();
+    return reply.code(HttpStatus.NO_CONTENT).send();
   });
 
   app.post("/account/login", async (request) => {
@@ -53,7 +54,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
 
   app.post("/account/logout", async (request, reply) => {
     await accountService.logout(sessionToken(request.headers.authorization));
-    return reply.code(204).send();
+    return reply.code(HttpStatus.NO_CONTENT).send();
   });
 
   app.post("/account/games/:id", async (request, reply) => {
@@ -62,6 +63,6 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
     const { playerCredential } = linkAccountGameSchema.parse(request.body);
     const account = await accountService.getProfile(token);
     await gameService.linkToAccount(id, playerCredential, account.id);
-    return reply.code(204).send();
+    return reply.code(HttpStatus.NO_CONTENT).send();
   });
 }

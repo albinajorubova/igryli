@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gameService } from "../src/modules/game/game.service";
 import { duoCreateResponseSchema } from "@sudoku/shared";
+import { HttpStatus } from "../src/lib/http-status";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/sudoku_test";
 const { buildApp } = await import("../src/app");
@@ -25,7 +26,7 @@ test("the creation route passes duo mode and returns private create response", a
   t.after(() => app.close());
 
   const response = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy", mode: "duo" } });
-  assert.equal(response.statusCode, 201);
+  assert.equal(response.statusCode, HttpStatus.CREATED);
   assert.equal(mode, "duo");
   assert.equal(duoCreateResponseSchema.safeParse(response.json()).success, true);
 });

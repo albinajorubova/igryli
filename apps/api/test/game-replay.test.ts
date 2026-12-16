@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { cloneBoard, gameSettingsSchema, replayGameResponseSchema, roomSnapshotSchema, soloCreateResponseSchema, soloSnapshotSchema } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
+import { HttpStatus } from "../src/lib/http-status";
 
 const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE_LOCAL === "1" ? process.env.DATABASE_URL : undefined);
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
@@ -32,17 +33,17 @@ test("solved games retain their board and finish time when replayed", {
 
   assert.equal((await replay(solo.id)).json().error, "game_not_complete");
   const saved = await save(SOLUTION, 0);
-  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.statusCode, HttpStatus.OK);
   const completed = soloSnapshotSchema.parse(saved.json());
   const persisted = await prisma.game.findUniqueOrThrow({ where: { id: solo.id } });
   assert.equal(persisted.completedAt?.toISOString(), completed.updatedAt);
   assert.deepEqual((await save(SOLUTION, 0)).json(), completed);
   assert.deepEqual((await save(SOLUTION, 1)).json(), completed);
   const reset = await save(PUZZLE, 1);
-  assert.equal(reset.statusCode, 409);
+  assert.equal(reset.statusCode, HttpStatus.CONFLICT);
   assert.equal(reset.json().error, "game_complete");
   const fresh = await replay(solo.id);
-  assert.equal(fresh.statusCode, 201);
+  assert.equal(fresh.statusCode, HttpStatus.CREATED);
   assert.equal(fresh.headers["cache-control"], "no-store");
   const repeated = soloCreateResponseSchema.parse(fresh.json()).snapshot;
   ids.push(repeated.id);
@@ -69,10 +70,10 @@ test("solved games retain their board and finish time when replayed", {
     method: "PATCH", url: `/api/games/${room.id}/cells`, headers: { authorization: `Bearer ${key}` },
     payload: { row: 0, col: 0, value: 5, expectedValue: 0, mutationId: randomUUID() },
   });
-  assert.equal(move.statusCode, 200);
-  assert.equal((await replay(room.id)).statusCode, 401);
+  assert.equal(move.statusCode, HttpStatus.OK);
+  assert.equal((await replay(room.id)).statusCode, HttpStatus.UNAUTHORIZED);
   const repeats = await Promise.all([replay(room.id, key), replay(room.id, friendKey)]);
-  assert.deepEqual(repeats.map(({ statusCode }) => statusCode), [201, 201]);
+  assert.deepEqual(repeats.map(({ statusCode }) => statusCode), [HttpStatus.CREATED, HttpStatus.CREATED]);
   const [first, second] = repeats.map((response) => replayGameResponseSchema.parse(response.json()));
   ids.push(first.snapshot.id);
   const replayedRoom = roomSnapshotSchema.parse(first.snapshot);
@@ -102,7 +103,7 @@ test("solved games retain their board and finish time when replayed", {
     method: "PATCH", url: `/api/games/${replayedRoom.id}/cells`, headers: { authorization: `Bearer ${friendKey}` },
     payload: { row: 0, col: 0, value: 5, expectedValue: 0, mutationId: randomUUID() },
   });
-  assert.equal(nextMove.statusCode, 200);
+  assert.equal(nextMove.statusCode, HttpStatus.OK);
   const finishedRoom = await prisma.game.findUniqueOrThrow({ where: { id: room.id } });
   assert.equal(finishedRoom.completedAt?.toISOString(), move.json().completedAt);
   assert.equal(finishedRoom.remainingLives, 1);

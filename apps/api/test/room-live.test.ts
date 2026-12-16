@@ -8,6 +8,7 @@ import { cloneBoard, socketEventSchema, type RoomSnapshot, type SocketEvent } fr
 import { PUZZLE } from "../../../packages/shared/test/fixtures";
 import { attachRoomLive, publishRoomMove, refreshRoomConnections } from "../src/modules/game/room-live";
 import { issueSocketTicket } from "../src/modules/game/socket-ticket";
+import { HttpStatus } from "../src/lib/http-status";
 
 const origin = "http://localhost:5173";
 const room: RoomSnapshot = {
@@ -101,7 +102,7 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
   const firstTicket = issueSocketTicket(room.id, 1).ticket;
   const first = await connect(port, firstTicket);
   clients.push(first);
-  assert.equal(await first.header(), 101);
+  assert.equal(await first.header(), HttpStatus.SWITCHING_PROTOCOLS);
   const initial = await first.next("first snapshot");
   assert.equal(initial.type, "room.snapshot");
   if (initial.type === "room.snapshot") assert.deepEqual(initial.connectedSeats, [1]);
@@ -109,11 +110,11 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
 
   const replay = await connect(port, firstTicket);
   clients.push(replay);
-  assert.equal(await replay.header(), 401);
+  assert.equal(await replay.header(), HttpStatus.UNAUTHORIZED);
 
   const second = await connect(port, issueSocketTicket(room.id, 2).ticket);
   clients.push(second);
-  assert.equal(await second.header(), 101);
+  assert.equal(await second.header(), HttpStatus.SWITCHING_PROTOCOLS);
   const secondInitial = await second.next("second snapshot");
   assert.equal(secondInitial.type, "room.snapshot");
   if (secondInitial.type === "room.snapshot") assert.deepEqual(secondInitial.connectedSeats, [1, 2]);
@@ -172,17 +173,17 @@ test("native API Origin or no Origin still needs a one-use ticket; foreign brows
   const ticket = issueSocketTicket(room.id, 1).ticket;
   const foreign = await connect(port, ticket, "https://foreign.example");
   clients.push(foreign);
-  assert.equal(await foreign.header(), 401);
+  assert.equal(await foreign.header(), HttpStatus.UNAUTHORIZED);
   const native = await connect(port, ticket, "http://127.0.0.1:" + port);
   clients.push(native);
-  assert.equal(await native.header(), 101);
+  assert.equal(await native.header(), HttpStatus.SWITCHING_PROTOCOLS);
   assert.equal((await native.next()).type, "room.snapshot");
   const replay = await connect(port, ticket, null);
   clients.push(replay);
-  assert.equal(await replay.header(), 401);
+  assert.equal(await replay.header(), HttpStatus.UNAUTHORIZED);
   const noOrigin = await connect(port, issueSocketTicket(room.id, 2).ticket, null);
   clients.push(noOrigin);
-  assert.equal(await noOrigin.header(), 101);
+  assert.equal(await noOrigin.header(), HttpStatus.SWITCHING_PROTOCOLS);
   assert.equal((await noOrigin.next()).type, "room.snapshot");
 });
 
@@ -192,7 +193,7 @@ test("an idle room sends heartbeat events without changing its revision", async 
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   const client = await connect(Number(new URL(address).port), issueSocketTicket(room.id, 1).ticket);
   t.after(async () => { client.socket.destroy(); await app.close(); });
-  assert.equal(await client.header(), 101);
+  assert.equal(await client.header(), HttpStatus.SWITCHING_PROTOCOLS);
   assert.equal((await client.next()).type, "room.snapshot");
   assert.equal((await client.next()).type, "player.presence");
   assert.deepEqual(await client.next("idle heartbeat"), { type: "room.heartbeat" });

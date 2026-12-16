@@ -4,6 +4,7 @@ import { boardSchema, cloneBoard, soloSnapshotSchema } from "@sudoku/shared";
 import { PUZZLE, SOLUTION } from "../../../packages/shared/test/fixtures";
 import { gameRepository } from "../src/modules/game/game.repository";
 import { gameService } from "../src/modules/game/game.service";
+import { HttpStatus } from "../src/lib/http-status";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/sudoku_test";
 const { buildApp } = await import("../src/app");
@@ -28,23 +29,23 @@ test("routes reject malformed boards before persistence", async (t) => {
   t.after(() => app.close());
 
   const create = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "unknown" } });
-  assert.equal(create.statusCode, 400);
+  assert.equal(create.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(create.json().error, "validation_error");
 
   const save = await app.inject({ method: "PATCH", url: "/api/games/game-1", payload: { board: [[1]] } });
-  assert.equal(save.statusCode, 400);
+  assert.equal(save.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(save.json().error, "validation_error");
 
   const invalidRevision = await app.inject({
     method: "PATCH", url: "/api/games/game-1", payload: { board: PUZZLE, revision: 2_147_483_648 },
   });
-  assert.equal(invalidRevision.statusCode, 400);
+  assert.equal(invalidRevision.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(invalidRevision.json().error, "validation_error");
 
   const invalidValue = cloneBoard(PUZZLE) as number[][];
   invalidValue[0][0] = 10;
   const check = await app.inject({ method: "POST", url: "/api/games/game-1/check", payload: { board: invalidValue } });
-  assert.equal(check.statusCode, 400);
+  assert.equal(check.statusCode, HttpStatus.BAD_REQUEST);
   assert.equal(check.json().error, "validation_error");
 });
 
@@ -59,7 +60,7 @@ test("save rejects an edited given without writing to the database", async (t) =
   const board = cloneBoard(PUZZLE);
   board[0][2] = board[0][2] === 1 ? 2 : 1;
   await assert.rejects(gameService.save("game-1", board, 0), (error: unknown) =>
-    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 400,
+    typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === HttpStatus.BAD_REQUEST,
   );
   assert.equal(writes, 0);
 });
@@ -97,7 +98,7 @@ test("game response contains the public board but no solution", async (t) => {
   t.after(() => app.close());
 
   const response = await app.inject({ method: "GET", url: "/api/games/game-1" });
-  assert.equal(response.statusCode, 200);
+  assert.equal(response.statusCode, HttpStatus.OK);
   assert.equal(soloSnapshotSchema.safeParse(response.json()).success, true);
   assert.deepEqual(boardSchema.parse(response.json().board), PUZZLE);
   assert.equal(Object.hasOwn(response.json(), "solution"), false);
@@ -111,6 +112,6 @@ test("unexpected persistence errors do not leak details to the client", async (t
   t.after(() => app.close());
 
   const response = await app.inject({ method: "GET", url: "/api/games/game-1" });
-  assert.equal(response.statusCode, 500);
+  assert.equal(response.statusCode, HttpStatus.INTERNAL_SERVER_ERROR);
   assert.deepEqual(response.json(), { error: "internal_error", message: "Internal server error" });
 });

@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma";
 import { gameError } from "../../lib/http-error";
 import { parseGameRecord } from "./game.record";
 import { prepareMove } from "./move-rules";
+import { HttpStatus } from "../../lib/http-status";
 
 export const gameRepository = {
   async create(input: { puzzle: Board; solution: Board; difficulty: Difficulty }, settings: GameSettings, credentialHash?: string, accountId?: string) {
@@ -106,7 +107,7 @@ export const gameRepository = {
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw gameError(409, "game_already_linked", "Account or player key is already in this room");
+        throw gameError(HttpStatus.CONFLICT, "game_already_linked", "Account or player key is already in this room");
       }
       throw error;
     }

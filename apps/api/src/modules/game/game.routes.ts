@@ -4,6 +4,7 @@ import { z } from "zod";
 import { accountService } from "../account/account.service";
 import { gameService } from "./game.service";
 import { lobbyService } from "./room-lobby";
+import { HttpStatus } from "../../lib/http-status";
 
 const idParamsSchema = z.object({
   id: z.string().min(1),
@@ -21,7 +22,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
   app.post("/rooms", async (request, reply) => {
     z.object({}).strict().parse(request.body ?? {});
     const created = await lobbyService.create(await creatorAccountId(request.headers.authorization));
-    return reply.header("Cache-Control", "no-store").code(201).send(roomLobbyCreateResponseSchema.parse(created));
+    return reply.header("Cache-Control", "no-store").code(HttpStatus.CREATED).send(roomLobbyCreateResponseSchema.parse(created));
   });
 
   app.get("/rooms/:id", async (request, reply) => {
@@ -44,7 +45,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
       ? await gameService.create(body.settings, body.mode, "withCredential" in body, accountId)
       : await gameService.create({ difficulty: body.difficulty }, body.mode, false, accountId);
     if ("playerCredential" in game) reply.header("Cache-Control", "no-store");
-    return reply.code(201).send(game);
+    return reply.code(HttpStatus.CREATED).send(game);
   });
 
   app.post("/games/:id/replay", async (request, reply) => {
@@ -52,7 +53,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     const { playerCredential } = replayGameRequestSchema.parse(request.body ?? {});
     const accountId = await creatorAccountId(request.headers.authorization);
     const replay = replayGameResponseSchema.parse(await gameService.replay(id, playerCredential, accountId));
-    return reply.header("Cache-Control", "no-store").code(201).send(replay);
+    return reply.header("Cache-Control", "no-store").code(HttpStatus.CREATED).send(replay);
   });
 
   app.get("/games/:id", async (request) => {
@@ -69,7 +70,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     const accountId = body.accountToken ? (await accountService.getProfile(body.accountToken)).id : undefined;
     const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization), body.intent === "confirm", accountId);
     const { created, ...response } = result;
-    return reply.code(created ? 201 : 200).send(response);
+    return reply.code(created ? HttpStatus.CREATED : HttpStatus.OK).send(response);
   });
 
   app.patch("/games/:id/cells", async (request) => {
@@ -82,7 +83,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParamsSchema.parse(request.params);
     duoCheckRequestSchema.parse(request.body ?? {});
     const ticket = await gameService.socketTicket(id, bearer(request.headers.authorization));
-    return reply.code(201).send(ticket);
+    return reply.code(HttpStatus.CREATED).send(ticket);
   });
 
   app.patch("/games/:id", async (request) => {

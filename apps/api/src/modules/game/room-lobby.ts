@@ -4,6 +4,7 @@ import { gameError, notFound } from "../../lib/http-error";
 import { prisma } from "../../lib/prisma";
 import { gameRepository } from "./game.repository";
 import { newToken, requirePlayerSeat, tokenHash } from "./room-access";
+import { HttpStatus } from "../../lib/http-status";
 
 export async function toLobby(room: Room, selfSeat: PlayerSeat): Promise<RoomLobby> {
   const players = await gameRepository.findPlayers(room.id);
@@ -35,16 +36,16 @@ export const lobbyService = {
 
   async act(id: string, action: RoomLobbyAction, credential?: string) {
     const seat = await requirePlayerSeat(id, credential);
-    if (action.type !== "ready" && seat !== 1) throw gameError(403, "room_host_required", "Only the host can do this");
+    if (action.type !== "ready" && seat !== 1) throw gameError(HttpStatus.FORBIDDEN, "room_host_required", "Only the host can do this");
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Room" WHERE id = ${id} FOR UPDATE`;
       const room = await tx.room.findUnique({ where: { id } });
       if (!room) throw notFound("Game");
       if (room.currentGameId) {
         if (action.type === "start") return room;
-        throw gameError(409, "room_already_started", "The game has already started");
+        throw gameError(HttpStatus.CONFLICT, "room_already_started", "The game has already started");
       }
-      if (action.revision !== room.settingsRevision) throw gameError(409, "stale_room_settings", "Room settings changed");
+      if (action.revision !== room.settingsRevision) throw gameError(HttpStatus.CONFLICT, "stale_room_settings", "Room settings changed");
       if (action.type === "settings") {
         const previous = gameSettingsSchema.parse(room.lobbySettings ?? { difficulty: "easy" });
         if (JSON.stringify(previous) === JSON.stringify(action.settings)) return room;
@@ -55,7 +56,7 @@ export const lobbyService = {
       if (action.type === "ready") {
         return tx.room.update({ where: { id }, data: seat === 1 ? { hostReady: action.ready } : { guestReady: action.ready } });
       }
-      if (!room.hostReady || !room.guestReady) throw gameError(409, "room_not_ready", "Both seats must be ready");
+      if (!room.hostReady || !room.guestReady) throw gameError(HttpStatus.CONFLICT, "room_not_ready", "Both seats must be ready");
       const settings = gameSettingsSchema.parse(room.lobbySettings ?? { difficulty: "easy" });
       const { puzzle, solution, difficulty } = generatePuzzle(settings.difficulty);
       const game = await tx.game.create({ data: {

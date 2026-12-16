@@ -7,6 +7,7 @@ import { accountRoutes } from "./modules/account/account.routes";
 import { gameRoutes } from "./modules/game/game.routes";
 import { gameService } from "./modules/game/game.service";
 import { attachRoomLive } from "./modules/game/room-live";
+import { HttpStatus } from "./lib/http-status";
 
 export async function buildApp() {
   const app = Fastify({ logger: true });
@@ -20,7 +21,7 @@ export async function buildApp() {
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
-      return reply.status(400).send({
+      return reply.status(HttpStatus.BAD_REQUEST).send({
         error: "validation_error",
         message: "Invalid request",
         details: error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
@@ -34,7 +35,7 @@ export async function buildApp() {
     }
 
     app.log.error({ errorType: error instanceof Error ? error.name : typeof error }, "Unexpected API error");
-    return reply.status(500).send({ error: "internal_error", message: "Internal server error" });
+    return reply.status(HttpStatus.INTERNAL_SERVER_ERROR).send({ error: "internal_error", message: "Internal server error" });
   });
 
   await app.register(gameRoutes, { prefix: "/api" });
