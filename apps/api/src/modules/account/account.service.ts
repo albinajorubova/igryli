@@ -11,6 +11,7 @@ import { HttpStatus } from "../../lib/http-status";
 const profile = { id: true, email: true, username: true, displayName: true } as const;
 const minute = 60_000;
 const resendReceiptSchema = z.object({ id: z.string().min(1) });
+const resendErrorSchema = z.object({ message: z.string() });
 
 function codeHash(secret: string, email: string, code: string): string {
   return createHmac("sha256", secret).update(`${email}:${code}`).digest("hex");
@@ -69,6 +70,12 @@ export const accountService = {
       }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
+    if (response?.status === HttpStatus.FORBIDDEN) {
+      const error = resendErrorSchema.safeParse(await response.json().catch(() => undefined));
+      if (error.success && error.data.message.startsWith("You can only send testing emails to your own email address")) {
+        throw new HttpError(HttpStatus.FORBIDDEN, "Test emails require the Resend account email", "email_login_test_recipient_required");
+      }
+    }
     if (!response?.ok) {
       await response?.body?.cancel().catch(() => undefined);
       throw loginUnavailable();

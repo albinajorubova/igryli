@@ -21,7 +21,7 @@ test("web account sends a code, restores the session, saves names and logs out",
   const token = "x".repeat(43);
   const expiresAt = "2027-01-01T00:00:00.000Z";
   let profile = { id: "player", email, username: "", displayName: "" };
-  let deliveryUnavailable = true;
+  let deliveryError: "email_login_unavailable" | "email_login_test_recipient_required" | null = "email_login_unavailable";
   let sent = 0;
   let expired = false;
   http.defaults.adapter = async (config) => {
@@ -30,7 +30,7 @@ test("web account sends a code, restores the session, saves names and logs out",
     if (config.url === "/api/account/login-code") {
       assert.deepEqual(JSON.parse(config.data), { email });
       assert.equal(config.headers.get("Authorization"), undefined);
-      if (deliveryUnavailable) return fail("email_login_unavailable", 503);
+      if (deliveryError) return fail(deliveryError, deliveryError === "email_login_unavailable" ? 503 : 403);
       sent++;
       return response(undefined, 204);
     }
@@ -60,7 +60,11 @@ test("web account sends a code, restores the session, saves names and logs out",
   await first.requestCode();
   assert.match(first.error.value, /недоступна/);
   assert.equal(first.sentTo.value, "");
-  deliveryUnavailable = false;
+  deliveryError = "email_login_test_recipient_required";
+  await first.requestCode();
+  assert.match(first.error.value, /почту аккаунта Resend/);
+  assert.equal(first.sentTo.value, "");
+  deliveryError = null;
   await first.requestCode();
   assert.equal(first.sentTo.value, email);
   assert.equal(sent, 1);

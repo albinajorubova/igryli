@@ -94,6 +94,13 @@ test("email login consumes a code once and returns the same account on another d
   assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.SERVICE_UNAVAILABLE);
   assert.equal((await post("login-code", { email: secondEmail })).statusCode, HttpStatus.TOO_MANY_REQUESTS);
   await prisma.loginCode.update({ where: { email: secondEmail }, data: { resendAfter: new Date(0) } });
+  deliveryStatus = HttpStatus.FORBIDDEN;
+  deliveryReceipt = { message: "You can only send testing emails to your own email address (owner@example.com)." };
+  const restricted = await post("login-code", { email: secondEmail });
+  assert.equal(restricted.statusCode, HttpStatus.FORBIDDEN);
+  assert.equal(restricted.json().error, "email_login_test_recipient_required");
+  assert.doesNotMatch(restricted.body, /owner@example\.com/);
+  await prisma.loginCode.update({ where: { email: secondEmail }, data: { resendAfter: new Date(0) } });
   deliveryStatus = HttpStatus.OK;
   deliveryReceipt = {};
   assert.equal((await post("login-code", { email: secondEmail })).json().error, "email_login_unavailable");

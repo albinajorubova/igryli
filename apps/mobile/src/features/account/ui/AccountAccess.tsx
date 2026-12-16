@@ -11,6 +11,7 @@ const messages: Partial<Record<ErrorCode, string>> = {
   invalid_login_code: "Код неверный или устарел. Проверьте код или запросите новый.",
   login_code_cooldown: "Подождите минуту между запросами кода.",
   email_login_unavailable: "Отправка писем на этом сервере сейчас недоступна.",
+  email_login_test_recipient_required: "Для тестового входа используй почту аккаунта Resend.",
   local_login_requires_test_email: "Для локального входа используйте адрес на .test, например player@example.test.",
   username_taken: "Это имя для приглашений уже занято.",
 };

@@ -7,6 +7,7 @@ import RoomLobby from "@/features/room-lobby/ui/RoomLobby.vue";
 import { useGamePage } from "../model/use-game-page";
 import GameToolbar from "@/widgets/game-toolbar/ui/GameToolbar.vue";
 import Keypad from "@/widgets/keypad/ui/Keypad.vue";
+import RoomChat from "@/widgets/room-chat/ui/RoomChat.vue";
 import SudokuGrid from "@/widgets/sudoku-grid/ui/SudokuGrid.vue";
 import Button from "@/shared/ui/button/Button.vue";
 import s from "./GamePage.module.scss";
@@ -17,6 +18,7 @@ const inviteLink = computed(() => store.room?.selfSeat === 1 && !store.room.isCo
   ? roomInviteLink(store.room.roomId ?? store.room.id) : null);
 const inviteInput = ref<HTMLInputElement | null>(null);
 const copyStatus = ref("");
+const showRoomChat = computed(() => store.room && store.roomConnection !== "unauthorized" && store.roomConnection !== "missing");
 
 async function copyInvite(): Promise<void> {
   if (!inviteLink.value) return;
@@ -68,13 +70,18 @@ async function copyInvite(): Promise<void> {
     <RoomLobby v-if="store.lobby" :key="store.lobby.id" :initial="store.lobby" @started="loadGame" />
     <template v-if="store.game && store.status === 'ready'">
       <AccountAccess :key="store.game.id" />
-      <GameToolbar />
-      <SudokuGrid />
-      <Keypad v-if="!store.game.isComplete" />
-      <template v-else-if="route.query.history !== '1' && store.roomConnection !== 'unauthorized' && store.roomConnection !== 'missing'">
-        <div><Button variant="primary" :disabled="replaying" @click="replayGame">{{ replaying ? 'Создаём партию…' : 'Повторить' }}</Button></div>
-        <p v-if="replayError" :class="s.error" role="alert">{{ replayError }}</p>
-      </template>
+      <div :class="[s.play, showRoomChat && s.withChat]">
+        <div :class="s.controls">
+          <GameToolbar />
+          <SudokuGrid />
+          <Keypad v-if="!store.game.isComplete" />
+          <template v-else-if="route.query.history !== '1' && store.roomConnection !== 'unauthorized' && store.roomConnection !== 'missing'">
+            <div><Button variant="primary" :disabled="replaying" @click="replayGame">{{ replaying ? 'Создаём партию…' : 'Повторить' }}</Button></div>
+            <p v-if="replayError" :class="s.error" role="alert">{{ replayError }}</p>
+          </template>
+        </div>
+        <RoomChat v-if="showRoomChat" :key="store.game.id" />
+      </div>
     </template>
   </section>
 </template>

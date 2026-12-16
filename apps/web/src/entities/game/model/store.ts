@@ -69,6 +69,7 @@ export const useGameStore = defineStore("game", () => {
 
   function setRoom(snapshot: RoomSnapshot): void {
     if (room.value && room.value.id !== snapshot.id) {
+      roomMoves.value = [];
       selected.value = null;
       checking.value = false;
       setMessage("");
@@ -100,7 +101,7 @@ export const useGameStore = defineStore("game", () => {
     messageTone.value = tone;
   }
 
-  const { roomConnection, connectedSeats, roomPending, start: startRoomLive, stop: stopRoomLive, setValue: setRoomValue } = useRoomSession({
+  const { roomConnection, connectedSeats, roomPending, roomMoves, start: startRoomLive, stop: stopRoomLive, setValue: setRoomValue } = useRoomSession({
     room, setRoom, setMessage, currentEpoch: () => gameEpoch,
   });
 
@@ -277,7 +278,9 @@ export const useGameStore = defineStore("game", () => {
       status.value = "error";
       const permanent = permanentRoomFailure(error);
       const code = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
-      setMessage(code === "invalid_invite"
+      if (code === "game_already_linked") {
+        setMessage("Этот аккаунт уже участвует в комнате. Выйдите из аккаунта на этом устройстве и откройте приглашение как гость.", "error");
+      } else setMessage(code === "invalid_invite"
         ? "Ссылка-приглашение недействительна. Попросите создателя отправить новую."
         : code === "room_full"
           ? "Комната уже заполнена: приглашение использовано другим игроком."
@@ -542,6 +545,7 @@ export const useGameStore = defineStore("game", () => {
     roomConnection,
     connectedSeats,
     roomPending,
+    roomMoves,
     selected,
     cells,
     status,

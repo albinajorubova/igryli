@@ -143,6 +143,7 @@ export const errorCodeSchema = z.enum([
   "transport_unavailable",
   "account_session_required",
   "email_login_unavailable",
+  "email_login_test_recipient_required",
   "invalid_login_code",
   "local_login_requires_test_email",
   "login_code_cooldown",

@@ -4,6 +4,23 @@
   justify-items: start;
 }
 
+.play,
+.controls {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  width: 100%;
+  justify-items: start;
+}
+
+@media (min-width: 800px) {
+  .withChat {
+    grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
+    align-items: start;
+    gap: 24px;
+  }
+}
+
 .top {
   display: flex;
   align-items: center;

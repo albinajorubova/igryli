@@ -60,6 +60,9 @@ export function useAccount(storage?: Parameters<typeof readAccountToken>[0]) {
         case "email_login_unavailable":
           error.value = "Отправка писем на этом сервере сейчас недоступна.";
           break;
+        case "email_login_test_recipient_required":
+          error.value = "Для тестового входа используй почту аккаунта Resend.";
+          break;
         case "local_login_requires_test_email":
           error.value = "Для локального входа используйте адрес на .test, например player@example.test.";
           break;

@@ -9,6 +9,7 @@ test("mobile account uses the shared API, including empty responses and bearer c
   const changes = { username: "player", displayName: "Игрок" };
   const profile = { id: "player-1", email, ...changes };
   const responses = [
+    Response.json({ error: "email_login_test_recipient_required", message: "Test recipient required" }, { status: 403 }),
     new Response(null, { status: 204 }),
     Response.json({ account: { ...profile, username: null, displayName: null }, token, expiresAt: "2027-01-01T00:00:00Z" }),
     Response.json(profile),
@@ -30,6 +31,8 @@ test("mobile account uses the shared API, including empty responses and bearer c
     return response;
   });
 
+  await assert.rejects(client.requestCode(email), (error) =>
+    error instanceof ApiRequestError && error.status === 403 && error.code === "email_login_test_recipient_required");
   await client.requestCode(email);
   assert.equal((await client.login(email, "01234567")).token, token);
   assert.deepEqual(await client.profile(token), profile);
@@ -41,6 +44,7 @@ test("mobile account uses the shared API, including empty responses and bearer c
 
   const auth = `Bearer ${token}`;
   assert.deepEqual(requests, [
+    ["POST", "/api/account/login-code", null, { email }],
     ["POST", "/api/account/login-code", null, { email }],
     ["POST", "/api/account/login", null, { email, code: "01234567" }],
     ["GET", "/api/account", auth, null],

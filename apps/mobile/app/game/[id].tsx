@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { router, useLocalSearchParams } from "expo-router";
 import * as Linking from "expo-linking";
+import { BlurTargetView } from "expo-blur";
 import { ActivityIndicator, AppState, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DIGITS, MAX_LIVES, applyCommittedCell, gameSettingsSchema, isGivenCell, timeLimitSeconds,
-  type Board, type CellValue, type CheckGameResult, type GameSnapshot, type GameView, type PlayerSeat, type RoomLobby as Lobby,
+  type Board, type CellMoveAck, type CellValue, type CheckGameResult, type GameSnapshot, type GameView, type PlayerSeat, type RoomLobby as Lobby,
   type Position, type RoomSnapshot, type SoloSnapshot, type SocketEvent } from "@sudoku/shared";
 import { useGameServices, type GameServices } from "../../src/entities/game/api";
 import { RoomSocket, type RoomSocketState } from "../../src/entities/game/api/room-socket";
@@ -12,6 +13,7 @@ import { GameTimer } from "../../src/entities/game/ui/GameTimer";
 import { SudokuBoard } from "../../src/entities/game/ui/SudokuBoard";
 import { AccountAccess } from "../../src/features/account/ui/AccountAccess";
 import { ProfileSavedToast } from "../../src/features/account/ui/ProfileSavedToast";
+import { RoomChat } from "../../src/features/room-chat/ui/RoomChat";
 import { RoomLobby } from "../../src/features/room-lobby/ui/RoomLobby";
 import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features/play-solo/model/solo-board";
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
@@ -44,6 +46,7 @@ function loadError(error: unknown): string {
   if (error instanceof ApiRequestError) {
     if (error.code === "invalid_invite") return "Ссылка-приглашение недействительна. Попросите новую ссылку.";
     if (error.code === "room_full") return "Комната уже заполнена.";
+    if (error.code === "game_already_linked") return "Этот аккаунт уже участвует в комнате. Выйдите из аккаунта на этом устройстве и откройте приглашение как гость.";
     if (error.status === 401) return "Нет доступа к комнате. Откройте ссылку-приглашение.";
     if (error.status === 404) return "Игра больше не существует.";
   }
@@ -72,6 +75,9 @@ function Game({ gameClient, storage, origin }: GameServices) {
   const [connection, setConnection] = useState<RoomSocketState>("disconnected");
   const [connectedSeats, setConnectedSeats] = useState<PlayerSeat[]>([]);
   const [latestMove, setLatestMove] = useState<Position | null>(null);
+  const [roomMoves, setRoomMoves] = useState<CellMoveAck[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatBackground = useRef<ComponentRef<typeof View>>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [expiredAt, setExpiredAt] = useState<number | null>(null);
   const [profileSaves, setProfileSaves] = useState(0);
@@ -89,6 +95,8 @@ function Game({ gameClient, storage, origin }: GameServices) {
     if (previous?.mode === "duo" && game.mode === "duo" && previous.id !== game.id) {
       setSelected(null);
       setLatestMove(null);
+      setRoomMoves([]);
+      setChatOpen(false);
       setMessage("");
     }
     if (game.mode === "duo" && (previous?.id !== game.id || previous.revision !== game.revision)) setMarks(null);
@@ -139,9 +147,9 @@ function Game({ gameClient, storage, origin }: GameServices) {
         if (applied.kind === "gap") void resyncRoom(event.revision);
         if (applied.kind === "applied") {
           setGame(applied.room);
+          setRoomMoves((moves) => [event, ...moves].slice(0, 100));
           if (event.actorSeat !== current.selfSeat) {
             setLatestMove({ row: event.row, col: event.col });
-            setMessage("Игрок " + event.actorSeat + " изменил клетку.");
           }
         }
       } else if (event.type === "game.completed") {
@@ -173,6 +181,8 @@ function Game({ gameClient, storage, origin }: GameServices) {
     setSelected(null);
     setMarks(null);
     setLatestMove(null);
+    setRoomMoves([]);
+    setChatOpen(false);
     setNeedsReload(false);
     setMessage("");
     setState({ status: "loading" });
@@ -375,7 +385,10 @@ function Game({ gameClient, storage, origin }: GameServices) {
       const latest = gameRef.current;
       if (latest?.mode === "duo") {
         const applied = applyCommittedCell(latest, ack);
-        if (applied.kind === "applied") setGame(applied.room);
+        if (applied.kind === "applied") {
+          setGame(applied.room);
+          setRoomMoves((moves) => [ack, ...moves].slice(0, 100));
+        }
         else if (applied.kind === "gap") await resyncRoom(ack.revision);
       }
       if (version !== requestVersion.current || gameRef.current?.id !== current.id) return;
@@ -461,11 +474,21 @@ function Game({ gameClient, storage, origin }: GameServices) {
   const connectionLabel = connection === "ready" ? room?.players.length === 1 ? "Ожидаем друга" :
     connectedSeats.includes(room?.selfSeat === 1 ? 2 : 1) ? "Друг подключён" : "Друг не в сети" :
     connection === "disconnected" ? "Нет соединения" : "Синхронизация…";
+  const closeChat = useCallback(() => setChatOpen(false), []);
 
   return (
-    <SafeAreaView edges={["bottom", "left", "right"]} style={styles.safe}>
-      <Stack.Screen options={{ title: state.status === "lobby" ? "Комната" : "Игра",
-        headerRight: () => <SettingsButton disabled={busy} onPress={() => router.push("/settings")} /> }} />
+    <View style={styles.safe}>
+      <BlurTargetView ref={chatBackground} style={styles.gameSurface} pointerEvents={chatOpen ? "none" : "auto"}
+        importantForAccessibility={chatOpen ? "no-hide-descendants" : "auto"}>
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.header}>
+          {router.canGoBack() && <Pressable accessibilityRole="button" accessibilityLabel="Назад"
+            onPress={() => router.back()} style={styles.back}>
+            <Text style={styles.backIcon}>←</Text>
+          </Pressable>}
+          <Text accessibilityRole="header" style={styles.headerTitle}>{state.status === "lobby" ? "Комната" : "Игра"}</Text>
+          <SettingsButton disabled={busy} onPress={() => router.push("/settings")} />
+        </View>
       <ScrollView contentContainerStyle={styles.content}>
         {state.status === "loading" && <ActivityIndicator accessibilityLabel="Загружаем игру" color={colors.accent} />}
         {state.status === "error" && <View style={styles.messageBox}>
@@ -522,6 +545,9 @@ function Game({ gameClient, storage, origin }: GameServices) {
                 style={[styles.secondary, needsReload && styles.disabled]}><Text style={styles.secondaryText}>Сбросить</Text></Pressable>}
               {!game.isComplete && <Pressable accessibilityRole="button" disabled={!canEdit} onPress={() => void check()}
                 style={[styles.primary, !canEditWhenIdle && styles.disabled]}><Text style={styles.primaryText}>Проверить</Text></Pressable>}
+              {room && <Pressable accessibilityRole="button" onPress={() => setChatOpen(true)} style={styles.secondary}>
+                <Text style={styles.secondaryText}>Чат</Text>
+              </Pressable>}
               {game.isComplete && !history && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void replayGame()}
                 style={[styles.primary, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "Создаём партию…" : "Повторить"}</Text></Pressable>}
             </View>
@@ -529,12 +555,20 @@ function Game({ gameClient, storage, origin }: GameServices) {
         )}
       </ScrollView>
       <ProfileSavedToast saves={profileSaves} />
-    </SafeAreaView>
+      </SafeAreaView>
+      </BlurTargetView>
+      {room && chatOpen && <RoomChat blurTarget={chatBackground} moves={roomMoves} selfSeat={room.selfSeat} onClose={closeChat} />}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
+  gameSurface: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingHorizontal: 16, gap: 12 },
+  back: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  backIcon: { color: colors.ink, fontSize: 24 },
+  headerTitle: { flex: 1, color: colors.ink, fontSize: 20, fontWeight: "600" },
   content: { width: "100%", maxWidth: 600, alignSelf: "center", gap: 14, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 48 },
   messageBox: { gap: 14, paddingTop: 40 },
   top: { gap: 4 },

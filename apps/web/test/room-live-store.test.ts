@@ -50,6 +50,9 @@ test("a new game in the same room resets the displayed revision and uses the exi
   store.select({ row: 0, col: 0 });
   await store.setValue(5);
   assert.equal(store.room?.board[0][0], 5);
+  assert.deepEqual(store.roomMoves.map((move) => move.revision), [1]);
+  socket.emit({ type: "room.snapshot", snapshot: { ...next, id: "another-game" }, connectedSeats: [1, 2] });
+  assert.deepEqual(store.roomMoves, []);
 });
 
 test("room edits wait for a snapshot, apply remote moves and resync on a revision gap", async (t) => {
@@ -58,8 +61,9 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   let reads = 0;
   mockRoomApi(t, async () => { reads += 1; return persisted; });
   t.mock.method(gameApi, "move", async (_id: string, command: CellMoveCommand) => {
-    assert.equal(command.expectedValue, 0);
-    return { ...command, actorSeat: 1 as const, revision: 1, isComplete: false };
+    const { expectedValue, ...move } = command;
+    assert.equal(expectedValue, 0);
+    return { ...move, actorSeat: 1 as const, revision: 1, isComplete: false };
   });
   const store = createRoomStore(t);
   await store.load(room.id);
@@ -74,8 +78,12 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   await store.setValue(5);
   assert.equal(store.room?.board[0][0], 5);
   assert.equal(store.room?.revision, 1);
-  socket.emit({ type: "cell.changed", mutationId: "4fb8bf78-cdc1-40c6-a887-9686eb3203bb", revision: 2,
-    actorSeat: 2, row: 0, col: 0, value: 0, isComplete: false });
+  socket.emit({ ...store.roomMoves[0], type: "cell.changed" });
+  const remoteMove = { type: "cell.changed", mutationId: "4fb8bf78-cdc1-40c6-a887-9686eb3203bb", revision: 2,
+    actorSeat: 2, row: 0, col: 0, value: 0, isComplete: false } as const;
+  socket.emit(remoteMove);
+  socket.emit(remoteMove);
+  assert.deepEqual(store.roomMoves.map(({ revision, actorSeat }) => [revision, actorSeat]), [[2, 2], [1, 1]]);
   assert.equal(store.room?.board[0][0], 0);
   const board = cloneBoard(room.board);
   board[0][1] = 4;
@@ -94,6 +102,7 @@ test("room edits wait for a snapshot, apply remote moves and resync on a revisio
   reconnected.emit({ type: "room.snapshot", snapshot: persisted, connectedSeats: [1] });
   assert.equal(store.canEdit, true);
   assert.equal(store.room?.board[0][1], 4);
+  assert.deepEqual(store.roomMoves.map((move) => move.revision), [2, 1]);
   store.stopRoomLive();
   assert.equal(store.canEdit, false);
 });
