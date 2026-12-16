@@ -63,6 +63,16 @@
   align-self: end;
 }
 
+.rooms {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-ink);
+  color: var(--color-surface);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
 @media (max-width: 680px) {
   .modes {
     grid-template-columns: 1fr;

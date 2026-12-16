@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import {
   accountLoginResponseSchema,
+  accountGamesSchema,
   accountProfileSchema,
   accountProfileUpdateSchema,
   accountSessionTokenSchema,
@@ -37,6 +38,11 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/account", async (request) => {
     return accountProfileSchema.parse(await accountService.getProfile(sessionToken(request.headers.authorization)));
+  });
+
+  app.get("/account/games", async (request) => {
+    const { id } = await accountService.getProfile(sessionToken(request.headers.authorization));
+    return accountGamesSchema.parse(await accountService.listGames(id));
   });
 
   app.patch("/account", async (request) => {

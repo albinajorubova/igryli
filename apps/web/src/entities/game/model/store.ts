@@ -16,7 +16,8 @@ import {
   type CheckGameResult,
   type Position,
   type RoomSnapshot,
-  type GameSnapshot,
+  type GameView,
+  type RoomLobby,
 } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import { BoardSaveQueue } from "./board-save-queue";
@@ -24,7 +25,8 @@ import { cellView } from "./cell-view";
 import { checkResultMessage, checkResultTone, type MessageTone } from "./check-result-message";
 import { useGameClock } from "./game-clock";
 import { MAX_LIVES, readLives, readPlaySettings, saveLives, savePlaySettings, type FeedbackMode, type PlayMode, type PlaySettings } from "./play-settings";
-import { roomCredential, saveRoomCredential, saveRoomInvite } from "./room-credential";
+import { roomCredential, roomAccessToken, saveRoomCredential, saveRoomInvite } from "./room-credential";
+import { readAccountToken } from "@/shared/api/account-session";
 import { saveSoloCredential } from "./solo-credential";
 import { permanentRoomFailure } from "./room-live";
 import { useRoomSession } from "./room-session";
@@ -34,6 +36,7 @@ export type { FeedbackMode, PlayMode } from "./play-settings";
 export const useGameStore = defineStore("game", () => {
   const solo = ref<GameDto | null>(null);
   const room = ref<RoomSnapshot | null>(null);
+  const lobby = ref<RoomLobby | null>(null);
   const game = computed<GameDto | null>(() => room.value ?? solo.value);
   const selected = ref<Position | null>(null);
   const status = ref<"idle" | "loading" | "ready" | "error">("idle");
@@ -84,7 +87,7 @@ export const useGameStore = defineStore("game", () => {
   }
 
   async function inspectRoom(id: string, revision: number): Promise<void> {
-    const credential = roomCredential(room.value?.roomId ?? id);
+    const credential = roomAccessToken(room.value?.roomId ?? id);
     if (!credential) return;
     try {
       const result = await gameApi.checkRoom(id, credential);
@@ -221,22 +224,30 @@ export const useGameStore = defineStore("game", () => {
     return roomId;
   }
 
+  async function createLobby(): Promise<string> {
+    const created = await gameApi.createLobby();
+    saveRoomCredential(created.lobby.id, created.playerCredential);
+    saveRoomInvite(created.lobby.id, created.inviteToken);
+    return created.lobby.id;
+  }
+
   async function replay(): Promise<string> {
     const current = game.value;
     if (!current?.isComplete) throw new Error("Game is still in progress");
-    const created = await gameApi.replay(current.id, room.value ? roomCredential(room.value.roomId ?? current.id) ?? undefined : undefined);
+    const created = await gameApi.replay(current.id, room.value ? roomAccessToken(room.value.roomId ?? current.id) : undefined);
     if (!("playerCredential" in created)) return created.snapshot.roomId ?? current.id;
     const id = created.snapshot.id;
     try { saveSoloCredential(id, created.playerCredential); } catch { /* Guest play works without browser storage. */ }
     return id;
   }
 
-  async function load(id: string): Promise<void> {
+  async function load(id: string, history = false): Promise<void> {
     stopRoomLive();
     status.value = "loading";
     setMessage("");
     solo.value = null;
     room.value = null;
+    lobby.value = null;
     selected.value = null;
     saveFailure.value = null;
     checking.value = false;
@@ -245,9 +256,9 @@ export const useGameStore = defineStore("game", () => {
     activeSaveCalls = 0;
     const requestEpoch = ++gameEpoch;
     saver = null;
-    let loaded: GameSnapshot;
+    let loaded: GameView;
     try {
-      const inviteToken = typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.slice(1)).get("invite");
+      const inviteToken = history || typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.slice(1)).get("invite");
       let credential = roomCredential(id);
       if (inviteToken) {
         if (!credential) {
@@ -260,7 +271,7 @@ export const useGameStore = defineStore("game", () => {
         if (requestEpoch !== gameEpoch) return;
         window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       }
-      loaded = await gameApi.get(id, credential ?? undefined);
+      loaded = await gameApi.get(id, credential ?? readAccountToken(), history);
     } catch (error) {
       if (requestEpoch !== gameEpoch) return;
       status.value = "error";
@@ -278,12 +289,17 @@ export const useGameStore = defineStore("game", () => {
       throw error;
     }
     if (requestEpoch !== gameEpoch) return;
+    if (loaded.mode === "lobby") {
+      lobby.value = loaded;
+      status.value = "ready";
+      return;
+    }
     if (loaded.mode === "duo") {
       setRoom(loaded);
       lifeEpoch += 1;
       selected.value = null;
       status.value = "ready";
-      startRoomLive(loaded.roomId ?? id);
+      if (!history) startRoomLive(loaded.roomId ?? id);
       return;
     }
     solo.value = loaded;
@@ -378,7 +394,7 @@ export const useGameStore = defineStore("game", () => {
       const epoch = gameEpoch;
       const revision = room.value.revision;
       try {
-        const credential = roomCredential(room.value.roomId ?? id);
+        const credential = roomAccessToken(room.value.roomId ?? id);
         if (!credential) return;
         const result = await gameApi.checkRoom(id, credential);
         if (epoch === gameEpoch && room.value?.id === id && room.value.revision === revision) {
@@ -522,6 +538,7 @@ export const useGameStore = defineStore("game", () => {
   return {
     game,
     room,
+    lobby,
     roomConnection,
     connectedSeats,
     roomPending,
@@ -546,6 +563,7 @@ export const useGameStore = defineStore("game", () => {
     tickTime,
     start,
     startRoom,
+    createLobby,
     replay,
     load,
     select,

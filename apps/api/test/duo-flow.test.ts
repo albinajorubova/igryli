@@ -184,7 +184,9 @@ test("a prepared room credential can confirm again after a lost response", { ski
   // The client may have received neither confirmation response.
   const retry = await confirm(playerCredential);
   assert.equal(retry.statusCode, 200);
-  assert.equal(joinGameResponseSchema.parse(retry.json()).snapshot.selfSeat, 2);
+  const retried = joinGameResponseSchema.parse(retry.json());
+  assert.ok("snapshot" in retried);
+  assert.equal(retried.snapshot.selfSeat, 2);
   assert.equal(Object.hasOwn(retry.json(), "playerCredential"), false);
   assert.equal(roomSnapshotSchema.parse((await read(playerCredential)).json()).players.length, 2);
   assert.equal((await confirm(other)).statusCode, 409);

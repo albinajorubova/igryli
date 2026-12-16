@@ -15,7 +15,7 @@ export function useGamePage() {
 
   async function loadGame(): Promise<void> {
     replayError.value = "";
-    try { await store.load(String(route.params.id)); } catch { /* The store displays the loading error. */ }
+    try { await store.load(String(route.params.id), route.query.history === "1"); } catch { /* The store displays the loading error. */ }
   }
 
   async function replayGame(): Promise<void> {
@@ -49,7 +49,7 @@ export function useGamePage() {
   }
 
   onBeforeRouteLeave(() => !store.saveError || window.confirm("Ход не сохранён. Выйти из игры и потерять его?"));
-  watch(() => route.params.id, () => { void loadGame(); }, { immediate: true });
+  watch([() => route.params.id, () => route.query.history], () => { void loadGame(); }, { immediate: true });
 
   onMounted(() => {
     window.addEventListener("beforeunload", warnBeforeUnload);

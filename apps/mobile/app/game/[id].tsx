@@ -4,7 +4,7 @@ import * as Linking from "expo-linking";
 import { ActivityIndicator, AppState, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DIGITS, MAX_LIVES, applyCommittedCell, gameSettingsSchema, isGivenCell, timeLimitSeconds,
-  type Board, type CellValue, type CheckGameResult, type GameSnapshot, type PlayerSeat,
+  type Board, type CellValue, type CheckGameResult, type GameSnapshot, type GameView, type PlayerSeat, type RoomLobby as Lobby,
   type Position, type RoomSnapshot, type SoloSnapshot, type SocketEvent } from "@sudoku/shared";
 import { useGameServices, type GameServices } from "../../src/entities/game/api";
 import { RoomSocket, type RoomSocketState } from "../../src/entities/game/api/room-socket";
@@ -12,6 +12,7 @@ import { GameTimer } from "../../src/entities/game/ui/GameTimer";
 import { SudokuBoard } from "../../src/entities/game/ui/SudokuBoard";
 import { AccountAccess } from "../../src/features/account/ui/AccountAccess";
 import { ProfileSavedToast } from "../../src/features/account/ui/ProfileSavedToast";
+import { RoomLobby } from "../../src/features/room-lobby/ui/RoomLobby";
 import { editSoloBoard, resetSoloBoard, saveSoloBoard } from "../../src/features/play-solo/model/solo-board";
 import { createInviteLink, inviteFromUrl } from "../../src/features/start-game/model/invite-link";
 import { saveStartedSolo } from "../../src/features/start-game/model/start-solo";
@@ -22,7 +23,7 @@ import { readAccountToken } from "../../src/shared/storage/account-session";
 import { SettingsButton } from "../../src/shared/ui/SettingsButton";
 import { colors } from "../../src/shared/ui/theme";
 
-type ScreenState = { status: "loading" } | { status: "ready"; game: GameSnapshot } | { status: "error"; message: string };
+type ScreenState = { status: "loading" } | { status: "ready"; game: GameSnapshot } | { status: "lobby"; lobby: Lobby } | { status: "error"; message: string };
 
 function resultMessage(result: CheckGameResult): string {
   if (result.isCorrect) return "Готово. Сетка собрана верно.";
@@ -55,8 +56,9 @@ export default function GameScreen() {
 }
 
 function Game({ gameClient, storage, origin }: GameServices) {
-  const params = useLocalSearchParams<{ id: string; invite?: string; unsaved?: string }>();
+  const params = useLocalSearchParams<{ id: string; invite?: string; unsaved?: string; history?: string }>();
   const id = typeof params.id === "string" ? params.id : "";
+  const history = params.history === "1";
   const incomingUrl = Linking.useURL();
   const invite = typeof params.invite === "string" && params.invite.length === 43
     ? params.invite : inviteFromUrl(incomingUrl, id);
@@ -180,10 +182,10 @@ function Game({ gameClient, storage, origin }: GameServices) {
       return;
     }
     try {
-      const stored = await storage.readRoomCredential(id);
+      const [stored, accountToken] = await Promise.all([storage.readRoomCredential(id), readAccountToken(origin).catch(() => undefined)]);
       const credentialReadFailed = stored.status === "error";
       let credential = stored.status === "ready" ? stored.value : null;
-      if (invite && consumedInvite.current !== invite) {
+      if (!history && invite && consumedInvite.current !== invite) {
         if (credentialReadFailed) throw new Error("credential storage");
         if (!credential) {
           const prepared = await gameClient.prepareJoin(id, invite);
@@ -192,21 +194,28 @@ function Game({ gameClient, storage, origin }: GameServices) {
           await storage.saveRoomCredential(id, credential);
         }
         if (version !== requestVersion.current) return;
-        await gameClient.join(id, invite, credential);
+        await gameClient.join(id, invite, credential, accountToken);
         if (version !== requestVersion.current) return;
         consumedInvite.current = invite;
         router.replace({ pathname: "/game/[id]", params: { id } });
       }
-      let game: GameSnapshot;
-      try { game = await gameClient.get(id, credential ?? undefined); }
+      let game: GameView;
+      try { game = await gameClient.get(id, credential ?? accountToken, history); }
       catch (error) {
         if (credentialReadFailed && error instanceof ApiRequestError && error.status === 401)
           throw new Error("credential storage");
         throw error;
       }
       if (version !== requestVersion.current) return;
-      credentialRef.current = credential;
-      void storage.saveLastGameId(id);
+      credentialRef.current = credential ?? accountToken ?? null;
+      if (!history) void storage.saveLastGameId(id);
+      if (game.mode === "lobby") {
+        const savedInvite = game.selfSeat === 1 ? await storage.readRoomInvite(id) : null;
+        if (version !== requestVersion.current) return;
+        setRoomInvite(savedInvite?.status === "ready" ? savedInvite.value : null);
+        setState({ status: "lobby", lobby: game });
+        return;
+      }
       if (game.mode === "solo") {
         const storedSolo = await storage.readSoloLocalState(id);
         if (version !== requestVersion.current) return;
@@ -224,7 +233,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       } else {
         setLocal(null);
         setGame(game);
-        if (credential) connectRoom(credential);
+        if (!history && credentialRef.current) connectRoom(credentialRef.current);
         if (game.selfSeat === 1 && game.players.length === 1) {
           const savedInvite = await storage.readRoomInvite(id);
           if (version === requestVersion.current && savedInvite.status === "ready") setRoomInvite(savedInvite.value);
@@ -235,14 +244,14 @@ function Game({ gameClient, storage, origin }: GameServices) {
         error instanceof Error && error.message === "credential storage"
           ? "Не удалось прочитать доступ к комнате. Повторите попытку." : loadError(error) });
     }
-  }, [id, invite, gameClient, storage, connectRoom, setGame]);
+  }, [id, history, invite, origin, gameClient, storage, connectRoom, setGame]);
 
   useEffect(() => {
     void load();
     const subscription = AppState.addEventListener("change", (status) => {
       appActive.current = status === "active";
       if (!appActive.current) socketRef.current?.disconnect();
-      else if (gameRef.current?.mode === "duo" && credentialRef.current) connectRoom(credentialRef.current);
+      else if (!history && gameRef.current?.mode === "duo" && credentialRef.current) connectRoom(credentialRef.current);
     });
     return () => {
       requestVersion.current += 1;
@@ -250,7 +259,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       if (reconnectRef.current) clearTimeout(reconnectRef.current);
       subscription.remove();
     };
-  }, [load, connectRoom]);
+  }, [load, connectRoom, history]);
 
   const game = state.status === "ready" ? state.game : null;
   const solo = game?.mode === "solo" ? game : null;
@@ -261,7 +270,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
   const timeExpired = settings?.playMode === "timed" && !!game && !game.isComplete &&
     (expiredAt === deadline || Date.now() >= deadline);
   const lives = room?.remainingLives ?? local?.remainingLives ?? MAX_LIVES;
-  const canEditWhenIdle = !!game && !game.isComplete && !needsReload && !timeExpired &&
+  const canEditWhenIdle = !!game && !history && !game.isComplete && !needsReload && !timeExpired &&
     !(settings?.playMode === "lives" && lives === 0) && (!room || connection === "ready");
   const canEdit = canEditWhenIdle && !busy;
   const canEnterWhenIdle = canEditWhenIdle && !!selected && !isGivenCell(game!.puzzle, selected.row, selected.col);
@@ -455,7 +464,8 @@ function Game({ gameClient, storage, origin }: GameServices) {
 
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={styles.safe}>
-      <Stack.Screen options={{ headerRight: () => <SettingsButton disabled={busy} onPress={() => router.push("/settings")} /> }} />
+      <Stack.Screen options={{ title: state.status === "lobby" ? "Комната" : "Игра",
+        headerRight: () => <SettingsButton disabled={busy} onPress={() => router.push("/settings")} /> }} />
       <ScrollView contentContainerStyle={styles.content}>
         {state.status === "loading" && <ActivityIndicator accessibilityLabel="Загружаем игру" color={colors.accent} />}
         {state.status === "error" && <View style={styles.messageBox}>
@@ -463,6 +473,8 @@ function Game({ gameClient, storage, origin }: GameServices) {
           <Pressable accessibilityRole="button" onPress={() => void load()} style={styles.primary}><Text style={styles.primaryText}>Повторить загрузку</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => router.replace("/")} style={styles.secondary}><Text style={styles.secondaryText}>На главную</Text></Pressable>
         </View>}
+        {state.status === "lobby" && credentialRef.current && <RoomLobby key={state.lobby.id} initial={state.lobby}
+          client={gameClient} credential={credentialRef.current} invite={roomInvite} onStarted={() => void load()} />}
         {game && (
           <>
             <View style={styles.top}>
@@ -510,7 +522,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
                 style={[styles.secondary, needsReload && styles.disabled]}><Text style={styles.secondaryText}>Сбросить</Text></Pressable>}
               {!game.isComplete && <Pressable accessibilityRole="button" disabled={!canEdit} onPress={() => void check()}
                 style={[styles.primary, !canEditWhenIdle && styles.disabled]}><Text style={styles.primaryText}>Проверить</Text></Pressable>}
-              {game.isComplete && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void replayGame()}
+              {game.isComplete && !history && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void replayGame()}
                 style={[styles.primary, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "Создаём партию…" : "Повторить"}</Text></Pressable>}
             </View>
           </>

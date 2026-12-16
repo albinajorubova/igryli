@@ -72,7 +72,7 @@ test("linking a game requires an account and its own player key and keeps guest 
   const players = await prisma.gamePlayer.findMany({ where: { roomId: id }, orderBy: { seat: "asc" } });
   assert.deepEqual(players.map(({ accountId }) => accountId), [winner.id, other.id]);
   assert.equal((await read(id, guest.playerCredential)).json().selfSeat, 2);
-  assert.equal((await read(id, winner.token)).statusCode, 401);
+  assert.equal((await read(id, winner.token)).json().selfSeat, 1);
 
   const soloInput = { mode: "solo", settings: { difficulty: "easy" }, withCredential: true };
   const signedSolo = soloCreateResponseSchema.parse((await post("/api/games", soloInput, first.token)).json());

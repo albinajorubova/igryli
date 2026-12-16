@@ -106,6 +106,17 @@ export const accountService = {
     return session.account;
   },
 
+  async listGames(accountId: string) {
+    const games = await prisma.game.findMany({
+      where: { OR: [{ players: { some: { accountId } } }, { room: { players: { some: { accountId } } } }] },
+      select: { id: true, roomId: true, difficulty: true, isComplete: true, createdAt: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      // shortcut: the page shows the latest 50 games, add pagination when older history needs navigation.
+      take: 50,
+    });
+    return games.map((game) => ({ ...game, createdAt: game.createdAt.toISOString() }));
+  },
+
   async updateProfile(token: string, data: AccountProfileUpdate) {
     const { id } = await accountService.getProfile(token);
     try {

@@ -2,16 +2,19 @@ import {
   cellMoveAckSchema,
   checkGameResultSchema,
   duoCreateResponseSchema,
-  gameSnapshotSchema,
+  gameViewResponseSchema,
   joinCredentialResponseSchema,
   joinGameResponseSchema,
   replayGameResponseSchema,
+  roomLobbyCreateResponseSchema,
+  roomLobbySchema,
   socketTicketResponseSchema,
   soloCreateResponseSchema,
   soloSnapshotSchema,
   type Board,
   type CellMoveCommand,
   type GameSettings,
+  type RoomLobbyAction,
 } from "@sudoku/shared";
 import { createHttpClient } from "../../../shared/api/http";
 
@@ -39,14 +42,23 @@ export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch)
     replay(id: string, playerCredential?: string, credential?: string) {
       return http.request("POST", `${gamePath(id)}/replay`, replayGameResponseSchema, { credential, body: { playerCredential } });
     },
-    get(id: string, credential?: string) {
-      return http.request("GET", gamePath(id), gameSnapshotSchema, { credential });
+    get(id: string, credential?: string, history = false) {
+      return http.request("GET", gamePath(id) + (history ? "?history=1" : ""), gameViewResponseSchema, { credential });
+    },
+    createLobby(credential?: string) {
+      return http.request("POST", "/api/rooms", roomLobbyCreateResponseSchema, { credential, body: {} });
+    },
+    lobby(id: string, credential: string) {
+      return http.request("GET", `/api/rooms/${encodeURIComponent(id)}`, roomLobbySchema, { credential });
+    },
+    lobbyAction(id: string, credential: string, action: RoomLobbyAction) {
+      return http.request("POST", `/api/rooms/${encodeURIComponent(id)}/actions`, roomLobbySchema, { credential, body: action });
     },
     prepareJoin(id: string, inviteToken: string) {
       return http.request("POST", `${gamePath(id)}/join`, joinCredentialResponseSchema, { body: { inviteToken, intent: "prepare" } });
     },
-    join(id: string, inviteToken: string, credential: string) {
-      return http.request("POST", `${gamePath(id)}/join`, joinGameResponseSchema, { body: { inviteToken, intent: "confirm" }, credential });
+    join(id: string, inviteToken: string, credential: string, accountToken?: string) {
+      return http.request("POST", `${gamePath(id)}/join`, joinGameResponseSchema, { body: { inviteToken, intent: "confirm", accountToken }, credential });
     },
     saveSolo(id: string, board: Board, revision: number) {
       return http.request("PATCH", gamePath(id), soloSnapshotSchema, { body: { board, revision } });

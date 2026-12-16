@@ -66,6 +66,30 @@ test("mobile repeat sends the room key separately from the account token", async
   assert.equal((await client.replay("original", roomKey, accountToken)).snapshot.id, "new-game");
 });
 
+test("mobile opens a lobby without a board and acts on the displayed settings revision", async () => {
+  const token = "x".repeat(43);
+  const lobby = {
+    mode: "lobby", id: "room-1", gameId: null, selfSeat: 1, settingsRevision: 3, readySeats: [],
+    players: [{ seat: 1, joinedAt: snapshot.createdAt }], settings: gameSettingsSchema.parse({ difficulty: "easy" }),
+  };
+  const requests: string[] = [];
+  const client = createGameClient("https://api.example.test", async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${token}`);
+    if (path === "/api/rooms") return Response.json({ lobby, playerCredential: token, inviteToken: "y".repeat(43) });
+    if (path.endsWith("/actions")) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { type: "ready", revision: 3, ready: true });
+      return Response.json({ ...lobby, readySeats: [1] });
+    }
+    return Response.json(lobby);
+  });
+  assert.equal((await client.createLobby(token)).lobby.gameId, null);
+  assert.equal((await client.get(lobby.id, token)).mode, "lobby");
+  assert.deepEqual((await client.lobbyAction(lobby.id, token, { type: "ready", revision: 3, ready: true })).readySeats, [1]);
+  assert.deepEqual(requests, ["/api/rooms", "/api/games/room-1", "/api/rooms/room-1/actions"]);
+});
+
 test("mobile client sends room credentials only in the authorization header", async () => {
   let url = "";
   let authorization = "";
@@ -97,7 +121,9 @@ test("mobile client prepares a room credential before confirming with it", async
   };
   const client = createGameClient("https://api.example.test", fetcher);
   assert.equal((await client.prepareJoin(room.id, inviteToken)).playerCredential, credential);
-  assert.equal((await client.join(room.id, inviteToken, credential)).snapshot.selfSeat, 2);
+  const joined = await client.join(room.id, inviteToken, credential);
+  assert.ok("snapshot" in joined);
+  assert.equal(joined.snapshot.selfSeat, 2);
   assert.deepEqual(requests, [
     { body: { inviteToken, intent: "prepare" }, authorization: null },
     { body: { inviteToken, intent: "confirm" }, authorization: `Bearer ${credential}` },

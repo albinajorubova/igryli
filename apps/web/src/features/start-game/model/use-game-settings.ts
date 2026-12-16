@@ -1,7 +1,7 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { isAxiosError } from "axios";
 import { useRouter } from "vue-router";
-import { gameSettingsSchema, type Difficulty, type SessionMode } from "@sudoku/shared";
+import { gameSettingsSchema, type Difficulty, type GameSettings } from "@sudoku/shared";
 import { playModeLabel, useGameStore, type FeedbackMode, type PlayMode } from "@/entities/game";
 
 const modes: { value: PlayMode; title: string; detail: string }[] = [
@@ -10,7 +10,13 @@ const modes: { value: PlayMode; title: string; detail: string }[] = [
   { value: "lives", title: playModeLabel("lives"), detail: "Три ошибки — и игра останавливается. Неверные клетки видны сразу." },
 ];
 
-export function useGameSettings(sessionMode: SessionMode) {
+export type RoomSettingsEditor = {
+  settings: GameSettings;
+  revision: number;
+  save: (settings: GameSettings, revision: number) => Promise<boolean | undefined>;
+};
+
+export function useGameSettings(currentRoom?: () => RoomSettingsEditor | undefined) {
   const router = useRouter();
   const store = useGameStore();
   const open = ref(false);
@@ -23,11 +29,25 @@ export function useGameSettings(sessionMode: SessionMode) {
   const submitting = ref(false);
   const dialog = ref<HTMLElement | null>(null);
   const trigger = ref<HTMLElement | null>(null);
+  let editedRoom: RoomSettingsEditor | undefined;
+
+  function show(): void {
+    const room = currentRoom?.();
+    editedRoom = room && { ...room };
+    if (editedRoom) {
+      const { settings } = editedRoom;
+      difficulty.value = settings.difficulty;
+      mode.value = settings.playMode;
+      feedback.value = settings.feedbackMode === "always" ? "off" : settings.feedbackMode;
+      hints.value = settings.hints;
+    }
+    open.value = true;
+  }
 
   function close(): void {
     if (submitting.value) return;
     open.value = false;
-    void nextTick(() => trigger.value?.focus());
+    void nextTick(() => trigger.value?.querySelector("button")?.focus());
   }
 
   function onDialogKeydown(event: KeyboardEvent): void {
@@ -40,7 +60,8 @@ export function useGameSettings(sessionMode: SessionMode) {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   }
 
-  async function startGame(): Promise<void> {
+  async function submit(): Promise<void> {
+    if (submitting.value) return;
     error.value = "";
     submitting.value = true;
     try {
@@ -50,10 +71,11 @@ export function useGameSettings(sessionMode: SessionMode) {
         feedbackMode: mode.value === "lives" ? "always" : feedback.value,
         hints: mode.value !== "lives" && feedback.value === "check" && hints.value,
       });
-      if (sessionMode === "duo") {
-        const id = await store.startRoom(settings);
-        open.value = false;
-        await router.push({ name: "game", params: { id } });
+      if (editedRoom) {
+        if (await editedRoom.save(settings, editedRoom.revision)) {
+          submitting.value = false;
+          close();
+        } else error.value = "Не удалось сохранить настройки. Проверьте актуальные условия комнаты.";
         return;
       }
       const id = await store.start(settings);
@@ -62,7 +84,7 @@ export function useGameSettings(sessionMode: SessionMode) {
     } catch (cause) {
       error.value = isAxiosError(cause) && cause.response?.data?.error === "account_session_required"
         ? "Сессия истекла. Закройте настройки и войдите в аккаунт снова."
-        : sessionMode === "duo" ? "Не удалось создать комнату. Попробуйте ещё раз." : "Не удалось создать игру. Проверьте, что API запущен.";
+        : editedRoom ? "Не удалось сохранить настройки. Попробуйте ещё раз." : "Не удалось создать игру. Проверьте, что API запущен.";
     } finally {
       submitting.value = false;
     }
@@ -80,5 +102,5 @@ export function useGameSettings(sessionMode: SessionMode) {
   onUnmounted(() => { document.body.style.overflow = ""; });
 
   return { open, step, difficulty, mode, feedback, hints, error, submitting, dialog, trigger,
-    modes, close, onDialogKeydown, startGame };
+    modes, show, close, onDialogKeydown, submit };
 }

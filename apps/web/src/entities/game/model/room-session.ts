@@ -3,7 +3,7 @@ import { ref, type Ref } from "vue";
 import { applyCommittedCell, staleCellResponseSchema, type CellMoveAck, type CellMoveCommand, type CellValue, type PlayerSeat, type Position, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { gameApi } from "../api/game";
 import type { MessageTone } from "./check-result-message";
-import { roomCredential } from "./room-credential";
+import { roomAccessToken } from "./room-credential";
 import { RoomLive, permanentRoomFailure, type RoomConnectionState } from "./room-live";
 
 type RoomSessionOptions = {
@@ -41,7 +41,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     const roomId = room.value.roomId ?? id;
     const epoch = currentEpoch();
     try {
-      const loaded = await gameApi.get(roomId, roomCredential(roomId) ?? undefined);
+      const loaded = await gameApi.get(roomId, roomAccessToken(roomId));
       if (epoch === currentEpoch() && loaded.mode === "duo" && room.value?.id === id) {
         if (loaded.id !== id) {
           targetRoomRevision = 0;
@@ -94,7 +94,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
   }
 
   function start(id: string): void {
-    const credential = roomCredential(id);
+    const credential = roomAccessToken(id);
     if (!credential) {
       roomConnection.value = "unauthorized";
       setMessage("Нет доступа к комнате. Откройте действующую ссылку-приглашение от создателя.", "error");
@@ -114,7 +114,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
 
   async function setValue(currentRoom: RoomSnapshot, position: Position, value: CellValue): Promise<void> {
     const epoch = currentEpoch();
-    const credential = roomCredential(currentRoom.roomId ?? currentRoom.id);
+    const credential = roomAccessToken(currentRoom.roomId ?? currentRoom.id);
     if (!credential) return;
     const command: CellMoveCommand = {
       ...position, value, expectedValue: currentRoom.board[position.row][position.col], mutationId: crypto.randomUUID(),

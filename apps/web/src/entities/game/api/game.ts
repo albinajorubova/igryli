@@ -1,4 +1,4 @@
-import { joinCredentialResponseSchema, replayGameResponseSchema, soloCreateResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type GameSnapshot, type JoinGameResponse, type SocketTicketResponse } from "@sudoku/shared";
+import { gameViewResponseSchema, joinCredentialResponseSchema, replayGameResponseSchema, roomLobbyCreateResponseSchema, roomLobbySchema, soloCreateResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type JoinGameResponse, type RoomLobbyAction, type SocketTicketResponse } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
 import { readAccountToken } from "@/shared/api/account-session";
 
@@ -22,10 +22,22 @@ export const gameApi = {
       .then((res) => replayGameResponseSchema.parse(res.data));
   },
 
-  get(id: string, credential?: string) {
-    return http.get<GameSnapshot>(`/api/games/${id}`, {
+  get(id: string, credential?: string, history = false) {
+    return http.get(`/api/games/${encodeURIComponent(id)}`, {
       headers: credential ? { Authorization: `Bearer ${credential}` } : undefined,
-    }).then((res) => res.data);
+      params: history ? { history: 1 } : undefined,
+    }).then(({ data }) => gameViewResponseSchema.parse(data));
+  },
+  createLobby() {
+    return http.post("/api/rooms", {}, { headers: accountHeaders() }).then(({ data }) => roomLobbyCreateResponseSchema.parse(data));
+  },
+  lobby(id: string, credential?: string) {
+    return http.get(`/api/rooms/${encodeURIComponent(id)}`, { headers: credential ? { Authorization: `Bearer ${credential}` } : undefined })
+      .then(({ data }) => roomLobbySchema.parse(data));
+  },
+  lobbyAction(id: string, credential: string, action: RoomLobbyAction) {
+    return http.post(`/api/rooms/${encodeURIComponent(id)}/actions`, action, { headers: { Authorization: `Bearer ${credential}` } })
+      .then(({ data }) => roomLobbySchema.parse(data));
   },
 
   prepareJoin(id: string, inviteToken: string) {
@@ -34,7 +46,7 @@ export const gameApi = {
   },
 
   join(id: string, inviteToken: string, credential: string) {
-    return http.post<JoinGameResponse>(`/api/games/${id}/join`, { inviteToken, intent: "confirm" }, {
+    return http.post<JoinGameResponse>(`/api/games/${id}/join`, { inviteToken, intent: "confirm", accountToken: readAccountToken() }, {
       headers: { Authorization: `Bearer ${credential}` },
     }).then((res) => res.data);
   },

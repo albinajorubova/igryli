@@ -1,12 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AxiosError } from "axios";
-import { cloneBoard, type CellMoveCommand, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
+import { cloneBoard, type CellMoveCommand, type GameView, type RoomSnapshot, type SocketEvent } from "@sudoku/shared";
 import { gameApi } from "@/entities/game/api/game";
 import { RoomLive, type RoomConnectionState } from "@/entities/game/model/room-live";
 import { http } from "@/shared/api/http";
 import { createRoomStore, credential, deferred, FakeSocket, mockRoomApi, nextTurn, room,
   setupRoomBrowser, ticket } from "./support/room-live";
+
+test("the web store opens the lobby first and connects only after a game starts", async (t) => {
+  setupRoomBrowser(t);
+  const lobby = { mode: "lobby" as const, id: room.id, selfSeat: room.selfSeat, gameId: null,
+    players: room.players, settings: room.settings, settingsRevision: 0, readySeats: [] };
+  t.mock.method(gameApi, "createLobby", async () => ({ lobby, playerCredential: credential, inviteToken: "i".repeat(43) }));
+  let view: GameView = lobby;
+  t.mock.method(gameApi, "get", async () => view);
+  t.mock.method(gameApi, "socketTicket", async () => ({ ticket, expiresAt: room.createdAt }));
+  const store = createRoomStore(t);
+  assert.equal(await store.createLobby(), room.id);
+  await store.load(room.id);
+  assert.equal(store.lobby?.id, room.id);
+  assert.equal(store.game, null);
+  assert.equal(FakeSocket.instances.length, 0);
+  view = room;
+  await store.load(room.id);
+  await nextTurn();
+  assert.equal(store.lobby, null);
+  assert.equal(store.game?.id, room.id);
+  assert.equal(FakeSocket.instances.length, 1);
+});
 
 test("a new game in the same room resets the displayed revision and uses the existing key", async (t) => {
   setupRoomBrowser(t);

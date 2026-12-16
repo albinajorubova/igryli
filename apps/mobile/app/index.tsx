@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { DIFFICULTIES, GIVEN_COUNTS, gameSettingsSchema, timeLimitSeconds, type Difficulty, type FeedbackMode, type PlayMode, type SessionMode } from "@sudoku/shared";
+import { gameSettingsSchema, type GameSettings } from "@sudoku/shared";
 import { startSolo } from "../src/features/start-game/model/start-solo";
+import { GameSettingsSteps } from "../src/features/start-game/ui/GameSettingsSteps";
 import { AccountAccess } from "../src/features/account/ui/AccountAccess";
 import { ProfileSavedToast } from "../src/features/account/ui/ProfileSavedToast";
-import { startRoom } from "../src/features/start-game/model/start-room";
 import { parseInviteLink } from "../src/features/start-game/model/invite-link";
 import { useGameServices, type GameServices } from "../src/entities/game/api";
 import { ApiRequestError } from "../src/shared/api/http";
@@ -14,13 +14,6 @@ import { readAccountToken } from "../src/shared/storage/account-session";
 import type { StorageRead } from "../src/shared/storage/game-storage";
 import { SettingsButton } from "../src/shared/ui/SettingsButton";
 import { colors } from "../src/shared/ui/theme";
-
-const difficultyLabels: Record<Difficulty, string> = { easy: "Легко", medium: "Средне", hard: "Сложно" };
-const modeOptions: { value: PlayMode; title: string; detail: string }[] = [
-  { value: "relaxed", title: "Без ограничений", detail: "Играйте в своём темпе. Время просто показывается на экране." },
-  { value: "timed", title: "На время", detail: "Успейте решить сетку до конца таймера." },
-  { value: "lives", title: "На жизни", detail: "Три ошибки остановят игру. Неверные цифры видны сразу." },
-];
 
 export default function HomeScreen() {
   const services = useGameServices();
@@ -31,12 +24,8 @@ function Home({ services }: { services: GameServices }) {
   const [lastGame, setLastGame] = useState<StorageRead<string> | null>(null);
   const [starting, setStarting] = useState(false);
   const [message, setMessage] = useState("");
-  const [sessionMode, setSessionMode] = useState<SessionMode | null>(null);
-  const [step, setStep] = useState(0);
-  const [difficulty, setDifficulty] = useState<Difficulty>("easy");
-  const [playMode, setPlayMode] = useState<PlayMode>("relaxed");
-  const [feedback, setFeedback] = useState<FeedbackMode>("off");
-  const [hints, setHints] = useState(false);
+  const [choosingSolo, setChoosingSolo] = useState(false);
+  const [soloDraft, setSoloDraft] = useState(() => gameSettingsSchema.parse({}));
   const [gameId, setGameId] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [profileSaves, setProfileSaves] = useState(0);
@@ -56,17 +45,13 @@ function Home({ services }: { services: GameServices }) {
     return () => { storageVersion.current += 1; };
   }, []);
 
-  async function newGame() {
-    if (!sessionMode) return;
+  async function newGame(settings: GameSettings) {
+    if (!choosingSolo || starting) return;
     setStarting(true);
     setMessage("");
     try {
-      const settings = gameSettingsSchema.parse({
-        difficulty, playMode, feedbackMode: playMode === "lives" ? "always" : feedback,
-        hints: playMode !== "lives" && feedback === "check" && hints,
-      });
       const accountToken = await readAccountToken(services.origin);
-      const { id, savedForResume } = await (sessionMode === "solo" ? startSolo : startRoom)(settings, services, accountToken);
+      const { id, savedForResume } = await startSolo(settings, services, accountToken);
       if (savedForResume) {
         storageVersion.current += 1;
         setLastGame({ status: "ready", value: id });
@@ -75,8 +60,7 @@ function Home({ services }: { services: GameServices }) {
     } catch (error) {
       setMessage(error instanceof ApiRequestError && error.code === "account_session_required"
         ? "Сессия истекла. Откройте аккаунт и войдите снова."
-        : sessionMode === "solo" ? "Не удалось создать игру. Проверьте соединение и повторите попытку."
-        : "Не удалось создать комнату или сохранить доступ к ней. Повторите попытку.");
+        : "Не удалось создать игру. Проверьте соединение и повторите попытку.");
     } finally {
       setStarting(false);
     }
@@ -94,7 +78,7 @@ function Home({ services }: { services: GameServices }) {
           <Text style={styles.description}>Выберите свой ритм. Цифры не должны повторяться в строке, столбце и квадрате 3 × 3.</Text>
           <AccountAccess origin={services.origin} onSaved={() => setProfileSaves((count) => count + 1)} />
         </View>
-        {sessionMode === null ? (
+        {!choosingSolo ? (
           <View style={styles.modes}>
             {(["solo", "duo"] as const).map((value) => (
               <View key={value} style={styles.card}>
@@ -102,81 +86,18 @@ function Home({ services }: { services: GameServices }) {
                 <Text style={styles.cardTitle}>{value === "solo" ? "Решайте сами" : "Решайте вместе"}</Text>
                 <Text style={styles.cardText}>{value === "solo" ? "Спокойная партия, таймер или три жизни. Продолжайте игру после перезапуска." :
                   "Создайте общую комнату и пригласите друга в одну сетку."}</Text>
-                <Pressable accessibilityRole="button" onPress={() => { setSessionMode(value); setStep(0); setMessage(""); }} style={styles.primary}>
-                  <Text style={styles.primaryText}>{value === "solo" ? "Новая игра  ↗" : "Создать комнату  ↗"}</Text>
+                <Pressable accessibilityRole="button" onPress={() => {
+                  if (value === "duo") router.push("/rooms");
+                  else { setChoosingSolo(true); setMessage(""); }
+                }} style={styles.primary}>
+                  <Text style={styles.primaryText}>{value === "solo" ? "Новая игра  ↗" : "Комнаты  ↗"}</Text>
                 </Pressable>
               </View>
             ))}
           </View>
         ) : (
-          <View style={styles.card}>
-            <View style={styles.row}>
-              <Text style={styles.kicker}>{sessionMode === "solo" ? "ОДИН ИГРОК" : "ДВА ИГРОКА"} · {step + 1} / 3</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Закрыть настройки" onPress={() => setSessionMode(null)}>
-                <Text style={styles.close}>×</Text>
-              </Pressable>
-            </View>
-            <View style={styles.progress}>
-              {[0, 1, 2].map((index) => <View key={index} style={[styles.progressPart, index <= step && styles.progressActive]} />)}
-            </View>
-            <Text style={styles.cardTitle}>{["Сложность", "Режим игры", "Помощь в игре"][step]}</Text>
-            {step === 0 && (
-              <>
-                <Text style={styles.cardText}>Уровни основаны на числе открытых цифр, а не на времени решения.</Text>
-                {DIFFICULTIES.map((value) => (
-                  <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: difficulty === value }}
-                    onPress={() => setDifficulty(value)} style={[styles.option, difficulty === value && styles.optionSelected]}>
-                    <Text style={styles.optionTitle}>{difficultyLabels[value]}</Text>
-                    <Text style={styles.cardText}>{GIVEN_COUNTS[value]} открытых цифр</Text>
-                  </Pressable>
-                ))}
-              </>
-            )}
-            {step === 1 && (
-              <>
-                {modeOptions.map((option) => (
-                  <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: playMode === option.value }}
-                    onPress={() => setPlayMode(option.value)} style={[styles.option, playMode === option.value && styles.optionSelected]}>
-                    <Text style={styles.optionTitle}>{option.title}</Text>
-                    <Text style={styles.cardText}>{option.detail}</Text>
-                  </Pressable>
-                ))}
-                {playMode === "timed" && <Text style={styles.cardText}>Лимит этой сетки: {timeLimitSeconds(difficulty) / 60} мин.</Text>}
-              </>
-            )}
-            {step === 2 && (
-              <>
-                {playMode === "lives" ? <Text style={styles.cardText}>Ошибки показываются сразу. После третьей ошибки {sessionMode === "duo" ? "общая партия остановится" : "можно сбросить сетку"}.</Text> : (
-                  <>
-                    <Text style={styles.cardText}>Дополнительная проверка не меняет выбранный режим.</Text>
-                    {(["off", "check"] as const).map((value) => (
-                      <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: feedback === value }}
-                        onPress={() => { setFeedback(value); if (value === "off") setHints(false); }}
-                        style={[styles.option, feedback === value && styles.optionSelected]}>
-                        <Text style={styles.optionTitle}>{value === "off" ? "Без подсветки ответов" : "Подсвечивать после проверки"}</Text>
-                      </Pressable>
-                    ))}
-                    {feedback === "check" && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: hints }}
-                      onPress={() => setHints(!hints)} style={[styles.option, hints && styles.optionSelected]}>
-                      <Text style={styles.optionTitle}>{hints ? "☑" : "□"} Показать верные и неверные клетки</Text>
-                    </Pressable>}
-                  </>
-                )}
-                <Text style={styles.cardText}>{difficultyLabels[difficulty]} · {modeOptions.find((option) => option.value === playMode)?.title}</Text>
-              </>
-            )}
-            <View style={styles.actions}>
-              {step > 0 && <Pressable accessibilityRole="button" onPress={() => setStep(step - 1)} style={styles.secondary}>
-                <Text style={styles.secondaryText}>Назад</Text>
-              </Pressable>}
-              {step < 2 ? <Pressable accessibilityRole="button" onPress={() => setStep(step + 1)} style={styles.primary}>
-                <Text style={styles.primaryText}>Далее</Text>
-              </Pressable> : <Pressable accessibilityRole="button" disabled={starting} onPress={() => void newGame()}
-                style={[styles.primary, starting && styles.disabled]}>
-                <Text style={styles.primaryText}>{starting ? "Собираем сетку…" : sessionMode === "solo" ? "Начать игру" : "Создать комнату"}</Text>
-              </Pressable>}
-            </View>
-          </View>
+          <GameSettingsSteps draft={soloDraft} onChange={setSoloDraft} busy={starting} error={message}
+            onClose={() => setChoosingSolo(false)} onSubmit={(settings) => void newGame(settings)} />
         )}
         <View style={styles.resume}>
           {lastGame === null && <ActivityIndicator accessibilityLabel="Ищем сохранённую игру" color={colors.accent} />}
@@ -201,7 +122,7 @@ function Home({ services }: { services: GameServices }) {
             <Text style={styles.secondaryText}>Присоединиться по ссылке</Text>
           </Pressable>
         </View>
-        {!!message && <Text accessibilityRole="alert" style={styles.error}>{message}</Text>}
+        {!choosingSolo && !!message && <Text accessibilityRole="alert" style={styles.error}>{message}</Text>}
       </ScrollView>
       <ProfileSavedToast saves={profileSaves} />
     </SafeAreaView>
@@ -220,14 +141,6 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.ink, fontSize: 24, fontWeight: "700" },
   cardText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  close: { color: colors.muted, fontSize: 30, lineHeight: 32 },
-  progress: { flexDirection: "row", gap: 6 },
-  progressPart: { flex: 1, height: 4, borderRadius: 4, backgroundColor: colors.line },
-  progressActive: { backgroundColor: colors.ink },
-  option: { minHeight: 56, gap: 3, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 13, justifyContent: "center" },
-  optionSelected: { borderColor: colors.ink, backgroundColor: colors.related },
-  optionTitle: { color: colors.ink, fontSize: 16, fontWeight: "600" },
-  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 8, flexWrap: "wrap" },
   primary: { minHeight: 52, borderRadius: 12, backgroundColor: colors.ink, alignItems: "center", justifyContent: "center", paddingHorizontal: 18, paddingVertical: 10 },
   primaryText: { color: colors.surface, fontSize: 16, fontWeight: "700" },
   secondary: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.accent, alignItems: "center", justifyContent: "center", paddingHorizontal: 14, paddingVertical: 8 },

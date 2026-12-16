@@ -15,14 +15,22 @@ Android-клиент на Expo находится в [`apps/mobile`](./apps/mobi
 
 ## Запуск
 
+Для ежедневной разработки из корня проекта запускайте `pnpm dev:all`. Команда поднимает локальный PostgreSQL через Homebrew (`postgresql@18`), если он ещё не запущен, и запускает API, веб и Expo. В терминале Expo можно отсканировать QR-код или нажать `a` для Android-эмулятора. `Ctrl+C` останавливает приложения, PostgreSQL продолжает работать.
+
+Если база в Docker, используйте `pnpm dev:all --docker` при запущенном Docker. В `apps/api/.env` укажите `DATABASE_URL` из примера для порта `5433`. Для Homebrew используйте порт `5432`.
+
+При первом запуске подготовьте зависимости, `apps/api/.env` по образцу [`apps/api/.env.example`](./apps/api/.env.example) и схему базы.
+
 ```bash
 nvm use              # Node.js 22; при первом запуске: corepack enable
 pnpm install
-createdb sudoku   # или: pnpm db:up  (Docker, 127.0.0.1:5433)
-pnpm --filter @sudoku/api prisma:generate
-pnpm --filter @sudoku/api exec prisma migrate deploy
-pnpm dev
+createdb sudoku       # для запущенного локального PostgreSQL; для Docker: pnpm db:up --wait
+pnpm db:generate
+pnpm --filter @sudoku/api prisma:deploy
+pnpm dev:all
 ```
+
+После появления новых миграций повторите `pnpm --filter @sudoku/api prisma:deploy` и `pnpm db:generate`. Для запуска отдельных приложений доступны `pnpm dev:api`, `pnpm dev:web` и `pnpm dev:mobile`.
 
 - UI: http://localhost:5173
 - API: http://localhost:3001
@@ -35,13 +43,11 @@ pnpm dev
 
 ## Android-разработка
 
-Сначала запустите PostgreSQL и API командой `pnpm dev:api`. Для Android-эмулятора адрес API по умолчанию — `http://10.0.2.2:3001`. Для физического телефона создайте `apps/mobile/.env.local` по образцу [`apps/mobile/.env.example`](./apps/mobile/.env.example) и укажите в `EXPO_PUBLIC_API_URL` адрес компьютера в локальной сети или тестовый HTTPS API. Телефон и компьютер должны видеть друг друга по сети.
+Для Android-эмулятора адрес API по умолчанию — `http://10.0.2.2:3001`. Для физического телефона создайте `apps/mobile/.env.local` по образцу [`apps/mobile/.env.example`](./apps/mobile/.env.example) и укажите в `EXPO_PUBLIC_API_URL` адрес компьютера в локальной сети или тестовый HTTPS API. Телефон и компьютер должны видеть друг друга по сети.
 
-```bash
-pnpm dev:mobile
-```
+Expo уже запускается через `pnpm dev:all`. Если PostgreSQL и API запущены отдельно, запустите Expo командой `pnpm dev:mobile`.
 
-Оставьте эту команду работающей и один раз откройте проект в Expo Go по QR-коду из терминала. Телефон и компьютер должны быть в одной сети. При сохранении `.tsx` и `.ts` файлов Metro пересоберёт JavaScript, а Fast Refresh обновит открытое приложение автоматически. В меню разработчика Expo Go (встряхните телефон) проверьте, что Fast Refresh включён. Если телефон не видит локальный сервер, запустите `pnpm --filter @sudoku/mobile start --tunnel` и откройте новый QR-код.
+Оставьте Expo запущенным и один раз откройте проект в Expo Go по QR-коду из терминала. При сохранении `.tsx` и `.ts` файлов Metro пересоберёт JavaScript, а Fast Refresh обновит открытое приложение автоматически. В меню разработчика Expo Go (встряхните телефон) проверьте, что Fast Refresh включён. Если телефон не видит локальный сервер, остановите текущий Expo и запустите `pnpm --filter @sudoku/mobile start --tunnel` при работающих PostgreSQL и API.
 
 Для Android-эмулятора сначала установите Android Studio и создайте виртуальное устройство, затем нажмите `a` в терминале Expo или выполните `pnpm --filter @sudoku/mobile android`. После изменения `EXPO_PUBLIC_API_URL` в `apps/mobile/.env.local` достаточно выполнить **Reload** в меню разработчика; изменения нативной конфигурации или зависимостей требуют новой нативной сборки. Fast Refresh работает в Expo Go или development build, но не в релизном APK.
 
@@ -59,7 +65,7 @@ pnpm --filter @sudoku/mobile build
 
 Другу не нужны исходники проекта: он может открыть мобильное приложение через Expo Go. Ваш компьютер при этом запускает API и PostgreSQL. Для такой проверки нужны два отдельных туннеля: один к API для игровых данных, второй от Expo для загрузки приложения. Туннель к PostgreSQL не создавайте.
 
-1. Запустите PostgreSQL и API по разделу «Запуск» выше. Убедитесь, что в `apps/api/.env` указан работающий `DATABASE_URL`; локальная проверка `http://localhost:3001/health` должна вернуть `{"ok":true}`.
+1. Запустите PostgreSQL и `pnpm dev:api`. Убедитесь, что в `apps/api/.env` указан работающий `DATABASE_URL`; локальная проверка `http://localhost:3001/health` должна вернуть `{"ok":true}`.
 2. Установите [`cloudflared`](https://developers.cloudflare.com/tunnel/downloads/) и в отдельном терминале выполните `cloudflared tunnel --url http://localhost:3001`. Запишите выданный временный адрес `https://…trycloudflare.com` и проверьте его `/health` с телефона через мобильный интернет. [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) работает, пока запущена команда; адрес меняется после нового запуска.
 3. В `apps/mobile/.env.local` задайте `EXPO_PUBLIC_API_URL=https://…trycloudflare.com` с фактическим адресом API. Перезапустите Expo командой `pnpm --filter @sudoku/mobile start --tunnel`. Если Expo попросит установить `@expo/ngrok`, выполните предложенную команду установки. Отправьте другу ссылку Expo из терминала или QR-код; обоим понадобится Expo Go на Android.
 4. Создайте комнату в приложении и отправьте приглашение через кнопку «Пригласить друга». Друг открывает приложение через Expo Go, вставляет полученную ссылку в поле «Ссылка-приглашение» на главной странице и нажимает «Присоединиться по ссылке». Это не требует автоматического открытия `sudoku://` в Expo Go.

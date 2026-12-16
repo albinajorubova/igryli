@@ -1,6 +1,7 @@
 import { playerSeatSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type GameSettings, type PlayerSeat } from "@sudoku/shared";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
+import { gameError } from "../../lib/http-error";
 import { parseGameRecord } from "./game.record";
 import { prepareMove } from "./move-rules";
 
@@ -59,6 +60,13 @@ export const gameRepository = {
     return prisma.gamePlayer.findFirst({ where: { OR: [{ gameId: scopeId }, { roomId: scopeId }], credentialHash } });
   },
 
+  async findAccountPlayer(scopeId: string, tokenHash: string) {
+    return prisma.gamePlayer.findFirst({ where: {
+      OR: [{ gameId: scopeId }, { roomId: scopeId }],
+      account: { sessions: { some: { tokenHash, expiresAt: { gt: new Date() } } } },
+    } });
+  },
+
   async linkPlayer(scopeId: string, credentialHash: string, accountId: string) {
     try {
       const { count } = await prisma.gamePlayer.updateMany({
@@ -85,16 +93,23 @@ export const gameRepository = {
     return move?.createdAt;
   },
 
-  async claimSecondSeat(roomId: string, inviteTokenHash: string, credentialHash: string) {
-    return prisma.$transaction(async (tx) => {
-      const claim = await tx.room.updateMany({
-        where: { id: roomId, inviteTokenHash, inviteRedeemedAt: null },
-        data: { inviteRedeemedAt: new Date() },
+  async claimSecondSeat(roomId: string, inviteTokenHash: string, credentialHash: string, accountId?: string) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const claim = await tx.room.updateMany({
+          where: { id: roomId, inviteTokenHash, inviteRedeemedAt: null },
+          data: { inviteRedeemedAt: new Date() },
+        });
+        if (claim.count === 0) return false;
+        await tx.gamePlayer.create({ data: { roomId, seat: 2, credentialHash, accountId } });
+        return true;
       });
-      if (claim.count === 0) return false;
-      await tx.gamePlayer.create({ data: { roomId, seat: 2, credentialHash } });
-      return true;
-    });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw gameError(409, "game_already_linked", "Account or player key is already in this room");
+      }
+      throw error;
+    }
   },
 
   async applyMove(id: string, seat: PlayerSeat, command: CellMoveCommand) {

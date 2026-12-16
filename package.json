@@ -4,6 +4,7 @@
   "packageManager": "pnpm@9.15.0",
   "scripts": {
     "dev": "pnpm -r --parallel dev",
+    "dev:all": "bash scripts/dev-all.sh",
     "dev:web": "pnpm --filter @sudoku/web dev",
     "dev:api": "pnpm --filter @sudoku/api dev",
     "dev:mobile": "pnpm --filter @sudoku/mobile start",

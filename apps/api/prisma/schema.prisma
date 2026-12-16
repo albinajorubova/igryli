@@ -38,6 +38,10 @@ model Room {
   inviteTokenHash String?      @unique
   inviteRedeemedAt DateTime?
   currentGameId   String?      @unique
+  lobbySettings   Json?
+  settingsRevision Int         @default(0)
+  hostReady       Boolean      @default(false)
+  guestReady      Boolean      @default(false)
   currentGame     Game?        @relation("CurrentRoomGame", fields: [currentGameId], references: [id], onDelete: SetNull)
   games           Game[]       @relation("RoomGames")
   players         GamePlayer[]

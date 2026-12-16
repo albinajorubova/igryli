@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, gameViewRequestSchema, joinGameRequestSchema, replayGameRequestSchema, replayGameResponseSchema, saveGameBodySchema } from "@sudoku/shared";
+import { cellMoveCommandSchema, checkGameBodySchema, createGameRequestSchema, duoCheckRequestSchema, gameViewRequestSchema, joinGameRequestSchema, replayGameRequestSchema, replayGameResponseSchema, roomLobbyActionSchema, roomLobbyCreateResponseSchema, roomLobbySchema, saveGameBodySchema } from "@sudoku/shared";
 import { z } from "zod";
 import { accountService } from "../account/account.service";
 import { gameService } from "./game.service";
+import { lobbyService } from "./room-lobby";
 
 const idParamsSchema = z.object({
   id: z.string().min(1),
@@ -17,6 +18,25 @@ async function creatorAccountId(header?: string): Promise<string | undefined> {
 }
 
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/rooms", async (request, reply) => {
+    z.object({}).strict().parse(request.body ?? {});
+    const created = await lobbyService.create(await creatorAccountId(request.headers.authorization));
+    return reply.header("Cache-Control", "no-store").code(201).send(roomLobbyCreateResponseSchema.parse(created));
+  });
+
+  app.get("/rooms/:id", async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    reply.header("Cache-Control", "no-store");
+    return roomLobbySchema.parse(await lobbyService.get(id, bearer(request.headers.authorization)));
+  });
+
+  app.post("/rooms/:id/actions", async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const action = roomLobbyActionSchema.parse(request.body);
+    reply.header("Cache-Control", "no-store");
+    return roomLobbySchema.parse(await lobbyService.act(id, action, bearer(request.headers.authorization)));
+  });
+
   app.post("/games", async (request, reply) => {
     const body = createGameRequestSchema.parse(request.body);
     const accountId = await creatorAccountId(request.headers.authorization);
@@ -46,7 +66,8 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     const body = joinGameRequestSchema.parse(request.body);
     reply.header("Cache-Control", "no-store");
     if (body.intent === "prepare") return gameService.prepareJoin(id, body.inviteToken);
-    const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization), body.intent === "confirm");
+    const accountId = body.accountToken ? (await accountService.getProfile(body.accountToken)).id : undefined;
+    const result = await gameService.join(id, body.inviteToken, bearer(request.headers.authorization), body.intent === "confirm", accountId);
     const { created, ...response } = result;
     return reply.code(created ? 201 : 200).send(response);
   });

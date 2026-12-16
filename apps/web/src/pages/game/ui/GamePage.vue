@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import { roomInviteLink } from "@/entities/game";
 import AccountAccess from "@/features/account/ui/AccountAccess.vue";
+import RoomLobby from "@/features/room-lobby/ui/RoomLobby.vue";
 import { useGamePage } from "../model/use-game-page";
 import GameToolbar from "@/widgets/game-toolbar/ui/GameToolbar.vue";
 import Keypad from "@/widgets/keypad/ui/Keypad.vue";
@@ -11,6 +12,7 @@ import Button from "@/shared/ui/button/Button.vue";
 import s from "./GamePage.module.scss";
 
 const { store, loadGame, reloadSaved, replayGame, replaying, replayError } = useGamePage();
+const route = useRoute();
 const inviteLink = computed(() => store.room?.selfSeat === 1 && !store.room.isComplete && store.room.players.length === 1
   ? roomInviteLink(store.room.roomId ?? store.room.id) : null);
 const inviteInput = ref<HTMLInputElement | null>(null);
@@ -32,7 +34,7 @@ async function copyInvite(): Promise<void> {
   <section :class="s.page">
     <div :class="s.top">
       <RouterLink :class="s.back" to="/">Назад</RouterLink>
-      <h1 :class="s.title">{{ store.room ? "Комната" : "Игра" }}</h1>
+      <h1 :class="s.title">{{ store.room || store.lobby ? "Комната" : "Игра" }}</h1>
     </div>
 
     <p v-if="store.status === 'loading'" :class="s.message">Загрузка игры…</p>
@@ -63,12 +65,13 @@ async function copyInvite(): Promise<void> {
     </p>
     <button v-if="store.status === 'error'" type="button" @click="loadGame">Повторить загрузку</button>
 
+    <RoomLobby v-if="store.lobby" :key="store.lobby.id" :initial="store.lobby" @started="loadGame" />
     <template v-if="store.game && store.status === 'ready'">
       <AccountAccess :key="store.game.id" />
       <GameToolbar />
       <SudokuGrid />
       <Keypad v-if="!store.game.isComplete" />
-      <template v-else-if="store.roomConnection !== 'unauthorized' && store.roomConnection !== 'missing'">
+      <template v-else-if="route.query.history !== '1' && store.roomConnection !== 'unauthorized' && store.roomConnection !== 'missing'">
         <div><Button variant="primary" :disabled="replaying" @click="replayGame">{{ replaying ? 'Создаём партию…' : 'Повторить' }}</Button></div>
         <p v-if="replayError" :class="s.error" role="alert">{{ replayError }}</p>
       </template>

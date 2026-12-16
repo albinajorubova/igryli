@@ -1,4 +1,4 @@
-import { accountLoginResponseSchema, accountProfileSchema, type AccountProfileUpdate } from "@sudoku/shared";
+import { accountGamesSchema, accountLoginResponseSchema, accountProfileSchema, type AccountProfileUpdate } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
 
 function auth(token: string) {
@@ -6,6 +6,10 @@ function auth(token: string) {
 }
 
 export const accountApi = {
+  async games(token: string) {
+    const { data } = await http.get("/api/account/games", auth(token));
+    return accountGamesSchema.parse(data);
+  },
   async requestCode(email: string) {
     await http.post("/api/account/login-code", { email });
   },

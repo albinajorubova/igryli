@@ -13,8 +13,32 @@ export const roomPlayerSchema = z.object({
 }).strict();
 export type RoomPlayer = z.infer<typeof roomPlayerSchema>;
 
+export const roomLobbySchema = z.object({
+  mode: z.literal("lobby"),
+  id: z.string().min(1),
+  gameId: z.string().min(1).nullable(),
+  selfSeat: playerSeatSchema,
+  players: z.array(roomPlayerSchema),
+  settings: gameSettingsSchema,
+  settingsRevision: gameRevisionSchema,
+  readySeats: z.array(playerSeatSchema),
+}).strict();
+export type RoomLobby = z.infer<typeof roomLobbySchema>;
+
+export const roomLobbyActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("settings"), revision: gameRevisionSchema, settings: gameSettingsSchema }).strict(),
+  z.object({ type: z.literal("ready"), revision: gameRevisionSchema, ready: z.boolean() }).strict(),
+  z.object({ type: z.literal("start"), revision: gameRevisionSchema }).strict(),
+]);
+export type RoomLobbyAction = z.infer<typeof roomLobbyActionSchema>;
+
 // Credentials and invites are opaque 32-byte base64url tokens. Entropy is supplied by the API.
 export const privateTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const roomLobbyCreateResponseSchema = z.object({
+  lobby: roomLobbySchema,
+  playerCredential: privateTokenSchema,
+  inviteToken: privateTokenSchema,
+}).strict();
 
 export const soloSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("solo"),
@@ -36,6 +60,8 @@ export type RoomSnapshot = z.infer<typeof roomSnapshotSchema>;
 
 export const gameSnapshotSchema = z.union([soloSnapshotSchema, roomSnapshotSchema]);
 export type GameSnapshot = z.infer<typeof gameSnapshotSchema>;
+export const gameViewResponseSchema = z.union([gameSnapshotSchema, roomLobbySchema]);
+export type GameView = z.infer<typeof gameViewResponseSchema>;
 
 /** Target POST /api/games body; omission of mode preserves existing solo callers. */
 const legacyCreateGameRequestSchema = z.object({
@@ -69,11 +95,13 @@ export type CreateGameResponse = z.infer<typeof createGameResponseSchema>;
 export const joinGameRequestSchema = z.object({
   inviteToken: privateTokenSchema,
   intent: z.enum(["prepare", "confirm"]).optional(),
+  accountToken: privateTokenSchema.optional(),
 }).strict();
 export const joinCredentialResponseSchema = duoCreateResponseSchema.pick({ playerCredential: true });
 export const joinGameResponseSchema = z.union([
   z.object({ snapshot: roomSnapshotSchema, playerCredential: privateTokenSchema }).strict(),
   z.object({ snapshot: roomSnapshotSchema }).strict(),
+  z.object({ lobby: roomLobbySchema, playerCredential: privateTokenSchema.optional() }).strict(),
 ]);
 export type JoinGameResponse = z.infer<typeof joinGameResponseSchema>;
 
@@ -122,6 +150,10 @@ export const errorCodeSchema = z.enum([
   "game_link_forbidden",
   "game_already_linked",
   "game_not_complete",
+  "stale_room_settings",
+  "room_not_ready",
+  "room_already_started",
+  "room_host_required",
   "internal_error",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;

@@ -10,6 +10,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerStyle: { backgroundColor: colors.bg }, headerTintColor: colors.ink, contentStyle: { backgroundColor: colors.bg } }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="game/[id]" options={{ title: "Игра" }} />
+        <Stack.Screen name="rooms" options={{ title: "Комнаты" }} />
         <Stack.Screen name="settings" options={{ title: "Настройки", headerBackButtonDisplayMode: "minimal" }} />
       </Stack>
     </ApiServerProvider>

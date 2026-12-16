@@ -14,29 +14,17 @@ import {
   type PlayerSeat,
   type CellMoveCommand,
 } from "@sudoku/shared";
-import { createHash, randomBytes } from "node:crypto";
 import { HttpError, badRequest, gameError, notFound } from "../../lib/http-error";
 import { toRoomSnapshot, toSoloSnapshot } from "./game.mapper";
 import { gameRepository } from "./game.repository";
 import type { GameRecord } from "./game.record";
 import { issueSocketTicket } from "./socket-ticket";
 import { publishRoomMove, refreshRoomConnections } from "./room-live";
+import { newToken, requirePlayerSeat, tokenHash } from "./room-access";
+import { lobbyService } from "./room-lobby";
 
-function newToken(): string {
-  return randomBytes(32).toString("base64url");
-}
-
-function tokenHash(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-async function authorizedSeat(game: GameRecord, credential?: string): Promise<PlayerSeat> {
-  if (!credential) throw gameError(401, "unauthorized_player", "Player credential required");
-  const player = await gameRepository.findPlayer(game.roomId ?? game.id, tokenHash(credential));
-  if (player?.seat !== 1 && player?.seat !== 2) {
-    throw gameError(401, "unauthorized_player", "Invalid player credential");
-  }
-  return player.seat;
+function authorizedSeat(game: GameRecord, credential?: string) {
+  return requirePlayerSeat(game.roomId ?? game.id, credential);
 }
 
 async function snapshot(game: GameRecord, seat: PlayerSeat) {
@@ -118,6 +106,7 @@ export const gameService = {
   async getById(id: string, credential?: string, history = false) {
     const game = await getGame(id, history);
     if (!game) {
+      if (!history) return lobbyService.get(id, credential);
       throw notFound("Game");
     }
     if (game.mode === "solo") return toSoloSnapshot(game);
@@ -130,25 +119,30 @@ export const gameService = {
     return { playerCredential: newToken() };
   },
 
-  async join(id: string, inviteToken: string, credential?: string, confirm = false) {
+  async join(id: string, inviteToken: string, credential?: string, confirm = false, accountId?: string) {
     const inviteHash = tokenHash(inviteToken);
     const room = await invitedRoom(id, inviteHash);
     const credentialHash = credential ? tokenHash(credential) : undefined;
     if (credentialHash) {
       const player = await gameRepository.findPlayer(id, credentialHash);
       if (player?.seat === 1 || player?.seat === 2) {
-        return { snapshot: await gameService.roomSnapshot(id, player.seat), created: false };
+        const view = await gameService.getById(id, credential);
+        return view.mode === "lobby" ? { lobby: view, created: false } : { snapshot: view, created: false };
       }
     }
     const playerCredential = confirm ? credential : newToken();
     if (!playerCredential) throw gameError(401, "unauthorized_player", "Player credential required");
     if (room.inviteRedeemedAt) throw gameError(409, "room_full", "Room is full");
     const claimHash = tokenHash(playerCredential);
-    const claimed = await gameRepository.claimSecondSeat(id, inviteHash, claimHash);
+    const claimed = await gameRepository.claimSecondSeat(id, inviteHash, claimHash, accountId);
     if (!claimed && (!confirm || (await gameRepository.findPlayer(id, claimHash))?.seat !== 2)) {
       throw gameError(409, "room_full", "Room is full");
     }
-    return { snapshot: await gameService.roomSnapshot(id, 2), created: claimed, ...(confirm ? {} : { playerCredential }) };
+    const view = await gameService.getById(id, playerCredential);
+    return {
+      ...(view.mode === "lobby" ? { lobby: view } : { snapshot: view }),
+      created: claimed, ...(confirm ? {} : { playerCredential }),
+    };
   },
 
   async move(id: string, command: CellMoveCommand, credential?: string) {
