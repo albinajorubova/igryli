@@ -47,8 +47,8 @@ function publish(roomId: string, event: SocketEvent, gameId?: string): void {
   for (const peer of rooms.get(roomId) ?? []) send(peer, { event, gameId });
 }
 
-function connectedSeats(gameId: string): PlayerSeat[] {
-  return [...new Set([...(rooms.get(gameId) ?? [])].map((peer) => peer.seat))].sort();
+function connectedSeats(room: Set<Peer>): PlayerSeat[] {
+  return [...new Set([...room].map((peer) => peer.seat))].sort();
 }
 
 function allowedOrigin(requestOrigin: string | undefined, webOrigin: string, host: string | undefined): boolean {
@@ -136,36 +136,37 @@ export function attachRoomLive(app: FastifyInstance, origin: string, getSnapshot
       Buffer.from(key, "base64").length !== 16 || !protocols.includes("sudoku.v1") || !ticket) {
       return reject(socket, HttpStatus.UNAUTHORIZED, "Unauthorized");
     }
-    const seat = consumeSocketTicket(id, ticket);
-    if (!seat) return reject(socket, HttpStatus.UNAUTHORIZED, "Unauthorized");
+    const access = consumeSocketTicket(id, ticket);
+    if (!access) return reject(socket, HttpStatus.UNAUTHORIZED, "Unauthorized");
+    const { seat, roomId } = access;
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     socket.write(`HTTP/1.1 ${HttpStatus.SWITCHING_PROTOCOLS} Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: sudoku.v1\r\n\r\n`);
     socket.setKeepAlive(true);
     const peer: Peer = { socket, seat, queued: [], input: Buffer.alloc(0) };
-    const room = rooms.get(id) ?? new Set<Peer>();
+    const room = rooms.get(roomId) ?? new Set<Peer>();
     const wasConnected = [...room].some((member) => member.seat === seat);
     room.add(peer);
-    rooms.set(id, room);
+    rooms.set(roomId, room);
     peers.add(peer);
     socket.on("data", (chunk: Buffer) => readFrames(peer, chunk));
     socket.on("close", () => {
       peers.delete(peer);
       room.delete(peer);
-      if (room.size === 0) rooms.delete(id);
+      if (room.size === 0) rooms.delete(roomId);
       if (![...room].some((member) => member.seat === seat)) {
-        publish(id, { type: "player.presence", seat, connected: false });
+        publish(roomId, { type: "player.presence", seat, connected: false });
       }
     });
     socket.on("error", () => socket.destroy());
     if (head.length) readFrames(peer, head);
     void getSnapshot(id, seat).then((snapshot) => {
       if (socket.destroyed) return;
-      const event = { type: "room.snapshot", snapshot, connectedSeats: connectedSeats(id) };
+      const event = { type: "room.snapshot", snapshot, connectedSeats: connectedSeats(room) };
       if (!writeFrame(socket, 1, Buffer.from(JSON.stringify(event)))) return;
       peer.gameId = snapshot.id;
       for (const event of peer.queued) send(peer, event);
       peer.queued = [];
-      if (!wasConnected && !socket.destroyed) publish(id, { type: "player.presence", seat, connected: true });
+      if (!wasConnected && !socket.destroyed) publish(roomId, { type: "player.presence", seat, connected: true });
     }).catch((error: unknown) => {
       app.log.error({ errorType: error instanceof Error ? error.name : typeof error }, "Room snapshot failed");
       socket.destroy();

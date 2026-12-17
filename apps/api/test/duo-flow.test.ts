@@ -139,7 +139,7 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   });
   assert.equal(ticketResponse.statusCode, HttpStatus.CREATED);
   const ticket = socketTicketResponseSchema.parse(ticketResponse.json());
-  assert.equal(consumeSocketTicket(creator.snapshot.id, ticket.ticket), 2);
+  assert.deepEqual(consumeSocketTicket(creator.snapshot.id, ticket.ticket), { seat: 2, roomId: creator.snapshot.id });
   assert.equal(consumeSocketTicket(creator.snapshot.id, ticket.ticket), null);
 
   const soloCreate = await app.inject({ method: "POST", url: "/api/games", payload: { difficulty: "easy" } });

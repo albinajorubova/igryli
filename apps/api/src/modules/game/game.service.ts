@@ -174,7 +174,7 @@ export const gameService = {
     const game = await getGame(id);
     if (!game) throw notFound("Game");
     if (game.mode !== "duo") throw badRequest("Socket tickets require a room");
-    return issueSocketTicket(id, await authorizedSeat(game, credential));
+    return issueSocketTicket(id, await authorizedSeat(game, credential), game.roomId ?? id);
   },
 
   async save(id: string, board: Board, revision?: number, credential?: string) {

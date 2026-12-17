@@ -71,11 +71,11 @@ class TestSocket {
   }
 }
 
-async function connect(port: number, ticket: string, requestOrigin: string | null = origin): Promise<TestSocket> {
+async function connect(port: number, ticket: string, requestOrigin: string | null = origin, pathId = room.id): Promise<TestSocket> {
   const socket = createConnection({ host: "127.0.0.1", port });
   const client = new TestSocket(socket);
   socket.write([
-    "GET /api/games/room-transport/live HTTP/1.1",
+    `GET /api/games/${pathId}/live HTTP/1.1`,
     `Host: 127.0.0.1:${port}`,
     "Upgrade: websocket",
     "Connection: Upgrade",
@@ -88,9 +88,10 @@ async function connect(port: number, ticket: string, requestOrigin: string | nul
   return client;
 }
 
-test("one-use socket tickets yield snapshots, committed moves, completion and presence", async (t) => {
+test("room and game URLs share moves, completion and presence with path-bound one-use tickets", async (t) => {
   const app = Fastify({ logger: false });
-  attachRoomLive(app, origin, async (_id, seat) => ({ ...room, selfSeat: seat }));
+  const game = { ...room, roomId: room.id, id: "lobby-game" };
+  attachRoomLive(app, origin, async (_id, seat) => ({ ...game, selfSeat: seat }));
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   const port = Number(new URL(address).port);
   const clients: TestSocket[] = [];
@@ -112,7 +113,11 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
   clients.push(replay);
   assert.equal(await replay.header(), HttpStatus.UNAUTHORIZED);
 
-  const second = await connect(port, issueSocketTicket(room.id, 2).ticket);
+  const wrongPath = await connect(port, issueSocketTicket(game.id, 2, room.id).ticket);
+  clients.push(wrongPath);
+  assert.equal(await wrongPath.header(), HttpStatus.UNAUTHORIZED);
+
+  const second = await connect(port, issueSocketTicket(game.id, 2, room.id).ticket, origin, game.id);
   clients.push(second);
   assert.equal(await second.header(), HttpStatus.SWITCHING_PROTOCOLS);
   const secondInitial = await second.next("second snapshot");
@@ -123,7 +128,7 @@ test("one-use socket tickets yield snapshots, committed moves, completion and pr
 
   const ack = { mutationId: randomUUID(), revision: 1, actorSeat: 1 as const, row: 0, col: 0, value: 5,
     isComplete: true, completedAt: "2026-11-19T00:05:00.000Z" };
-  publishRoomMove(room.id, ack);
+  publishRoomMove(room.id, ack, game.id);
   for (const client of [first, second]) {
     assert.deepEqual(await client.next("cell changed"), { type: "cell.changed", ...ack });
     assert.deepEqual(await client.next("game completed"), {

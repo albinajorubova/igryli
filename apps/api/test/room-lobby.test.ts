@@ -8,6 +8,7 @@ const databaseUrl = process.env.SUDOKU_DB_TEST_URL ?? (process.env.SUDOKU_DB_USE
 process.env.DATABASE_URL = databaseUrl ?? "postgresql://test:test@localhost:5432/sudoku_test";
 const { buildApp } = await import("../src/app");
 const { prisma } = await import("../src/lib/prisma");
+const { consumeSocketTicket } = await import("../src/modules/game/socket-ticket");
 
 test("a lobby keeps both accounts and starts one game only after they confirm the current settings", {
   skip: !databaseUrl && "Set SUDOKU_DB_TEST_URL to run PostgreSQL integration",
@@ -80,6 +81,8 @@ test("a lobby keeps both accounts and starts one game only after they confirm th
   assert.equal(await prisma.game.count({ where: { roomId } }), 1);
   const snapshot = roomSnapshotSchema.parse((await get(gameUrl, guest)).json());
   assert.equal(snapshot.id, first.gameId);
+  const ticket = await post(`/api/games/${snapshot.id}/socket-ticket`, {}, guest);
+  assert.deepEqual(consumeSocketTicket(snapshot.id, ticket.json().ticket), { roomId, seat: 2 });
   assert.ok(Date.parse(snapshot.createdAt) >= startTime);
   assert.deepEqual(snapshot.settings, settings);
   assert.deepEqual(snapshot.puzzle, snapshot.board);
