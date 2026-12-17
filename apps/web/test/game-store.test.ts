@@ -115,16 +115,19 @@ test("solo lives checks and saves one entry before allowing a correction", async
   store.select({ row: 0, col: 0 });
   const first = store.setValue(4);
   assert.equal(store.canEdit, false);
+  assert.equal(store.pendingSoloSave, true);
   await store.setValue(5);
   assert.equal(store.game?.board[0][0], 4);
   assert.equal(save.mock.callCount(), 0);
 
   releaseCheck();
   await saving;
+  assert.equal(store.pendingSoloSave, true);
   await store.setValue(5);
   assert.equal(store.game?.board[0][0], 4);
   releaseSave();
   await first;
+  assert.equal(store.pendingSoloSave, false);
   assert.equal(store.lives, 2);
   assert.equal(localStorage.getItem("sudoku-lives-game-1"), "2");
   assert.equal(store.cells[0][0].incorrect, true);

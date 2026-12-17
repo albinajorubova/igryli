@@ -46,8 +46,11 @@ export const useGameStore = defineStore("game", () => {
   const saveFailure = ref<"stale_board" | "save_failed" | null>(null);
   const saveError = computed(() => saveFailure.value !== null);
   const saveConflict = computed(() => saveFailure.value === "stale_board");
-  const checking = ref(false);
+  const checkingBoard = ref(false);
+  const checkingMove = ref(false);
+  const checking = computed(() => checkingBoard.value || checkingMove.value);
   const resetting = ref(false);
+  const pendingSoloSave = computed(() => saving.value || checkingMove.value || resetting.value);
   const feedbackMode = ref<FeedbackMode>("off");
   const showHints = ref(false);
   const feedback = ref<CheckGameResult | null>(null);
@@ -71,7 +74,7 @@ export const useGameStore = defineStore("game", () => {
     if (room.value && room.value.id !== snapshot.id) {
       roomMoves.value = [];
       selected.value = null;
-      checking.value = false;
+      checkingBoard.value = false;
       setMessage("");
     }
     const changed = room.value?.id !== snapshot.id || room.value.revision !== snapshot.revision;
@@ -184,7 +187,8 @@ export const useGameStore = defineStore("game", () => {
     room.value = null;
     selected.value = null;
     saveFailure.value = null;
-    checking.value = false;
+    checkingBoard.value = false;
+    checkingMove.value = false;
     resetting.value = false;
     saver = null;
     const requestEpoch = ++gameEpoch;
@@ -251,7 +255,8 @@ export const useGameStore = defineStore("game", () => {
     lobby.value = null;
     selected.value = null;
     saveFailure.value = null;
-    checking.value = false;
+    checkingBoard.value = false;
+    checkingMove.value = false;
     resetting.value = false;
     saving.value = false;
     activeSaveCalls = 0;
@@ -352,7 +357,7 @@ export const useGameStore = defineStore("game", () => {
     setMessage("");
     if (playMode.value === "lives") {
       const epoch = gameEpoch;
-      checking.value = true;
+      checkingMove.value = true;
       try {
         const result = await gameApi.check(current.id, next);
         if (epoch !== gameEpoch) return;
@@ -364,7 +369,7 @@ export const useGameStore = defineStore("game", () => {
         feedback.value = previousFeedback;
         setMessage("Не удалось проверить ход. Повторите ввод.", "error");
       } finally {
-        if (epoch === gameEpoch) checking.value = false;
+        if (epoch === gameEpoch) checkingMove.value = false;
       }
       return;
     }
@@ -392,7 +397,7 @@ export const useGameStore = defineStore("game", () => {
   async function check(): Promise<void> {
     if (room.value) {
       if (!canEdit.value || checking.value) return;
-      checking.value = true;
+      checkingBoard.value = true;
       const id = room.value.id;
       const epoch = gameEpoch;
       const revision = room.value.revision;
@@ -409,7 +414,7 @@ export const useGameStore = defineStore("game", () => {
           setMessage("Не удалось проверить игру. Попробуйте ещё раз.", "error");
         }
       } finally {
-        if (epoch === gameEpoch && room.value?.id === id) checking.value = false;
+        if (epoch === gameEpoch && room.value?.id === id) checkingBoard.value = false;
       }
       return;
     }
@@ -422,7 +427,7 @@ export const useGameStore = defineStore("game", () => {
       return;
     }
 
-    checking.value = true;
+    checkingBoard.value = true;
     const epoch = gameEpoch;
     const id = game.value.id;
     try {
@@ -430,7 +435,7 @@ export const useGameStore = defineStore("game", () => {
     } catch (error) {
       if (epoch === gameEpoch) {
         reportSaveError(error);
-        checking.value = false;
+        checkingBoard.value = false;
       }
       return;
     }
@@ -442,12 +447,12 @@ export const useGameStore = defineStore("game", () => {
     } catch {
       if (epoch === gameEpoch) {
         setMessage("Не удалось проверить игру. Попробуйте ещё раз.", "error");
-        checking.value = false;
+        checkingBoard.value = false;
       }
       return;
     }
     if (epoch !== gameEpoch) return;
-    checking.value = false;
+    checkingBoard.value = false;
     if (!game.value || game.value.id !== id || version !== boardVersion) return;
     tickTime();
     if (timeExpired.value) return;
@@ -552,6 +557,7 @@ export const useGameStore = defineStore("game", () => {
     message,
     messageTone,
     saving,
+    pendingSoloSave,
     saveError,
     saveConflict,
     checking,

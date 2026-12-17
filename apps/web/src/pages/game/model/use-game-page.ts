@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { isAxiosError } from "axios";
 import { useGameStore } from "@/entities/game";
 import { useGameKeyboard } from "@/features/game-input";
@@ -43,12 +43,28 @@ export function useGamePage() {
   }
 
   function warnBeforeUnload(event: BeforeUnloadEvent): void {
-    if (!store.saveError) return;
+    if (!store.pendingSoloSave && !store.saveError) return;
     event.preventDefault();
     event.returnValue = "";
   }
 
-  onBeforeRouteLeave(() => !store.saveError || window.confirm("Ход не сохранён. Выйти из игры и потерять его?"));
+  async function confirmNavigation(): Promise<boolean> {
+    if (store.pendingSoloSave) {
+      await new Promise<void>((resolve) => {
+        const stop = watch(() => store.pendingSoloSave, (pending) => {
+          if (pending) return;
+          stop();
+          resolve();
+        });
+      });
+    }
+    return !store.saveError || window.confirm("Ход не сохранён. Выйти из игры и потерять его?");
+  }
+
+  onBeforeRouteLeave(confirmNavigation);
+  onBeforeRouteUpdate((to, from) => {
+    if (to.params.id !== from.params.id || to.query.history !== from.query.history) return confirmNavigation();
+  });
   watch([() => route.params.id, () => route.query.history], () => { void loadGame(); }, { immediate: true });
 
   onMounted(() => {
