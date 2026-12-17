@@ -220,15 +220,6 @@ export const useGameStore = defineStore("game", () => {
     return created.id;
   }
 
-  async function startRoom(input: GameSettingsInput): Promise<string> {
-    const settings = gameSettingsSchema.parse(input);
-    const created = await gameApi.createDuo(settings);
-    const roomId = created.snapshot.roomId ?? created.snapshot.id;
-    saveRoomCredential(roomId, created.playerCredential);
-    saveRoomInvite(roomId, created.inviteToken);
-    return roomId;
-  }
-
   async function createLobby(): Promise<string> {
     const created = await gameApi.createLobby();
     saveRoomCredential(created.lobby.id, created.playerCredential);
@@ -572,7 +563,6 @@ export const useGameStore = defineStore("game", () => {
     timeExpired,
     tickTime,
     start,
-    startRoom,
     createLobby,
     replay,
     load,

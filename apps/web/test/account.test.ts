@@ -113,16 +113,24 @@ test("web creation sends the account token for solo and rooms only while signed 
       id: "game-1", mode: body.mode, difficulty: "easy", settings, puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE),
       revision: 0, isComplete: false, createdAt: "2026-12-08T12:00:00Z", updatedAt: "2026-12-08T12:00:00Z",
     };
-    return { data: { snapshot, playerCredential: "a".repeat(43) }, status: 201, statusText: "", config, headers: {} };
+    const playerCredential = "a".repeat(43);
+    const data = config.url === "/api/rooms" ? {
+      lobby: { id: "room-1", mode: "lobby", gameId: null, selfSeat: 1, settings, settingsRevision: 0,
+        readySeats: [], players: [{ seat: 1, joinedAt: snapshot.createdAt }] },
+      playerCredential, inviteToken: "b".repeat(43),
+    } : { snapshot, playerCredential };
+    return { data, status: 201, statusText: "", config, headers: {} };
   };
   writeAccountToken(token);
   await gameApi.create(settings);
-  await gameApi.createDuo(settings);
+  await gameApi.createLobby();
   writeAccountToken("");
   await gameApi.create(settings);
+  await gameApi.createLobby();
   assert.deepEqual(requests, [
     ["/api/games", "solo", `Bearer ${token}`],
-    ["/api/games", "duo", `Bearer ${token}`],
+    ["/api/rooms", undefined, `Bearer ${token}`],
     ["/api/games", "solo", undefined],
+    ["/api/rooms", undefined, undefined],
   ]);
 });

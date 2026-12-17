@@ -1,7 +1,6 @@
 import {
   cellMoveAckSchema,
   checkGameResultSchema,
-  duoCreateResponseSchema,
   gameViewResponseSchema,
   joinCredentialResponseSchema,
   joinGameResponseSchema,
@@ -35,9 +34,6 @@ export function createGameClient(baseUrl: string, fetcher: typeof fetch = fetch)
     },
     createSolo(settings: GameSettings, credential?: string) {
       return http.request("POST", "/api/games", soloCreateResponseSchema, { credential, body: { mode: "solo", settings, withCredential: true } });
-    },
-    createRoom(settings: GameSettings, credential?: string) {
-      return http.request("POST", "/api/games", duoCreateResponseSchema, { credential, body: { mode: "duo", settings } });
     },
     replay(id: string, playerCredential?: string, credential?: string) {
       return http.request("POST", `${gamePath(id)}/replay`, replayGameResponseSchema, { credential, body: { playerCredential } });

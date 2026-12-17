@@ -11,6 +11,11 @@ const snapshot: SoloSnapshot = {
   isComplete: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 };
 
+const lobby = {
+  mode: "lobby", id: "room-1", gameId: null, selfSeat: 1, settingsRevision: 3, readySeats: [],
+  players: [{ seat: 1, joinedAt: snapshot.createdAt }], settings: gameSettingsSchema.parse({ difficulty: "easy" }),
+};
+
 test("mobile client sends settings and validates a solo snapshot", async () => {
   const playerCredential = "a".repeat(43);
   let sent: { url: string; method: string; body: unknown } | null = null;
@@ -37,12 +42,11 @@ test("mobile creation supplies account authorization for solo and rooms", async 
   const client = createGameClient("https://api.example.test", async (_input, init) => {
     sent.push(new Headers(init?.headers).get("Authorization") ?? "");
     if (JSON.parse(String(init?.body)).mode === "solo") return Response.json({ snapshot, playerCredential });
-    const room = { ...snapshot, mode: "duo", settings, selfSeat: 1, remainingLives: 3, players: [{ seat: 1, joinedAt: snapshot.createdAt }] };
-    return Response.json({ snapshot: room, playerCredential, inviteToken: "z".repeat(43) });
+    return Response.json({ lobby, playerCredential, inviteToken: "z".repeat(43) });
   });
   await client.createSolo(settings, token);
-  await client.createRoom(settings, token);
-  await client.createRoom(settings);
+  await client.createLobby(token);
+  await client.createLobby();
   assert.deepEqual(sent, [`Bearer ${token}`, `Bearer ${token}`, ""]);
 });
 
@@ -68,10 +72,6 @@ test("mobile repeat sends the room key separately from the account token", async
 
 test("mobile opens a lobby without a board and acts on the displayed settings revision", async () => {
   const token = "x".repeat(43);
-  const lobby = {
-    mode: "lobby", id: "room-1", gameId: null, selfSeat: 1, settingsRevision: 3, readySeats: [],
-    players: [{ seat: 1, joinedAt: snapshot.createdAt }], settings: gameSettingsSchema.parse({ difficulty: "easy" }),
-  };
   const requests: string[] = [];
   const client = createGameClient("https://api.example.test", async (input, init) => {
     const path = new URL(String(input)).pathname;

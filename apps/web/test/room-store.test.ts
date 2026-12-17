@@ -88,18 +88,16 @@ test("creating a room saves the creator seat and a reloadable invite link", asyn
   Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { origin: "http://localhost:5173" } } });
   t.after(() => { delete (globalThis as { window?: unknown }).window; });
   const settings = { difficulty: "easy" as const, playMode: "relaxed" as const, feedbackMode: "off" as const, hints: false };
-  t.mock.method(gameApi, "createDuo", async () => ({
-    snapshot: {
-      id: "room-created", puzzle: cloneBoard(PUZZLE), board: cloneBoard(PUZZLE), difficulty: "easy" as const,
-      isComplete: false, createdAt: "2026-11-25T00:00:00.000Z", updatedAt: "2026-11-25T00:00:00.000Z",
-      mode: "duo" as const, revision: 0, selfSeat: 1 as const, settings, remainingLives: 3,
+  t.mock.method(gameApi, "createLobby", async () => ({
+    lobby: {
+      id: "room-created", mode: "lobby", gameId: null, selfSeat: 1, settings, settingsRevision: 0, readySeats: [],
       players: [{ seat: 1 as const, joinedAt: "2026-11-25T00:00:00.000Z" }],
     },
     playerCredential: "a".repeat(43), inviteToken: "b".repeat(43),
   }));
   setActivePinia(createPinia());
   const store = useGameStore();
-  assert.equal(await store.startRoom(settings), "room-created");
+  assert.equal(await store.createLobby(), "room-created");
   assert.equal(values.get("sudoku-room-player:room-created"), "a".repeat(43));
   assert.equal(roomInviteLink("room-created"), `http://localhost:5173/game/room-created#invite=${"b".repeat(43)}`);
 });

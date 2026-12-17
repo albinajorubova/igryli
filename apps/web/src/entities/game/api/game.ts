@@ -1,4 +1,4 @@
-import { gameViewResponseSchema, joinCredentialResponseSchema, replayGameResponseSchema, roomLobbyCreateResponseSchema, roomLobbySchema, soloCreateResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type DuoCreateResponse, type GameDto, type GameSettings, type JoinGameResponse, type RoomLobbyAction, type SocketTicketResponse } from "@sudoku/shared";
+import { gameViewResponseSchema, joinCredentialResponseSchema, replayGameResponseSchema, roomLobbyCreateResponseSchema, roomLobbySchema, soloCreateResponseSchema, type Board, type CellMoveAck, type CellMoveCommand, type CheckGameResult, type GameDto, type GameSettings, type JoinGameResponse, type RoomLobbyAction, type SocketTicketResponse } from "@sudoku/shared";
 import { http } from "@/shared/api/http";
 import { readAccountToken } from "@/shared/api/account-session";
 
@@ -11,10 +11,6 @@ export const gameApi = {
   create(settings: GameSettings) {
     return http.post("/api/games", { mode: "solo", settings, withCredential: true }, { headers: accountHeaders() })
       .then((res) => soloCreateResponseSchema.parse(res.data));
-  },
-
-  createDuo(settings: GameSettings) {
-    return http.post<DuoCreateResponse>("/api/games", { mode: "duo", settings }, { headers: accountHeaders() }).then((res) => res.data);
   },
 
   replay(id: string, playerCredential?: string) {
