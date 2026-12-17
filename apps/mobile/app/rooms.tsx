@@ -17,23 +17,24 @@ export default function RoomsScreen() {
 }
 
 function Rooms({ services }: { services: GameServices }) {
-  const [games, setGames] = useState<AccountGame[]>([]);
-  const [listStatus, setListStatus] = useState<"loading" | "ready" | "guest" | "error">("loading");
+  const [games, setGames] = useState<AccountGame[] | "loading" | "guest" | "error">("loading");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    setListStatus("loading");
     void (async () => {
       try {
         const token = await readAccountToken(services.origin);
-        if (!token) { if (active) setListStatus("guest"); return; }
+        if (!token) { if (active) setGames("guest"); return; }
         const rows = await createAccountClient(services.origin).games(token);
-        if (active) { setGames(rows); setListStatus("ready"); }
-      } catch { if (active) setListStatus("error"); }
+        if (active) setGames(rows);
+      } catch { if (active) setGames("error"); }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      setGames("loading");
+    };
   }, [services.origin]));
 
   async function create() {
@@ -55,11 +56,11 @@ function Rooms({ services }: { services: GameServices }) {
         </Pressable>
         {createError !== "" && <Text accessibilityRole="alert" style={styles.error}>{createError}</Text>}
         <Text accessibilityRole="header" style={styles.title}>Мои партии</Text>
-        {listStatus === "loading" && <Text style={styles.note}>Загружаем партии…</Text>}
-        {listStatus === "guest" && <Text style={styles.note}>Войдите в аккаунт на главной, чтобы увидеть свои партии.</Text>}
-        {listStatus === "error" && <Text accessibilityRole="alert" style={styles.error}>Не удалось загрузить партии. Проверьте вход в аккаунт.</Text>}
-        {listStatus === "ready" && games.length === 0 && <Text style={styles.note}>Сохранённых партий пока нет.</Text>}
-        {games.map((game) => (
+        {games === "loading" && <Text style={styles.note}>Загружаем партии…</Text>}
+        {games === "guest" && <Text style={styles.note}>Войдите в аккаунт на главной, чтобы увидеть свои партии.</Text>}
+        {games === "error" && <Text accessibilityRole="alert" style={styles.error}>Не удалось загрузить партии. Проверьте вход в аккаунт.</Text>}
+        {Array.isArray(games) && games.length === 0 && <Text style={styles.note}>Сохранённых партий пока нет.</Text>}
+        {Array.isArray(games) && games.map((game) => (
           <View key={game.id} style={styles.row}>
             <Text style={styles.note}>{game.roomId ? "Вдвоём" : "Один игрок"} · {difficulty[game.difficulty]} · {new Date(game.createdAt).toLocaleDateString("ru-RU")}</Text>
             <Pressable accessibilityRole="button" style={styles.link} onPress={() => router.push({

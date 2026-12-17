@@ -11,6 +11,7 @@ const emit = defineEmits<{ started: [] }>();
 const state = ref(props.initial);
 const busy = ref(false);
 const error = ref("");
+const refreshFailed = ref(false);
 const copyStatus = ref("");
 const inviteField = ref<HTMLInputElement | null>(null);
 const invite = computed(() => state.value.selfSeat === 1 && state.value.players.length === 1 ? roomInviteLink(state.value.id) : null);
@@ -20,6 +21,7 @@ let refreshing = false;
 let stopped = false;
 
 function show(lobby: RoomLobby) {
+  refreshFailed.value = false;
   state.value = lobby;
   if (lobby.gameId) {
     stopped = true;
@@ -36,7 +38,7 @@ async function refresh() {
     const lobby = await gameApi.lobby(state.value.id, roomAccessToken(state.value.id));
     if (!stopped && version === requestVersion) show(lobby);
   } catch {
-    if (!stopped && version === requestVersion) error.value = "Не удалось обновить комнату. Пробуем снова.";
+    if (!stopped && version === requestVersion) refreshFailed.value = true;
   } finally { refreshing = false; }
 }
 
@@ -103,6 +105,7 @@ async function copy() {
       <Button v-if="state.selfSeat === 1" variant="primary" :disabled="busy || state.readySeats.length !== 2"
         @click="act({ type: 'start', revision: state.settingsRevision })">Начать</Button>
     </div>
+    <p v-if="refreshFailed" :class="s.error" role="alert">Не удалось обновить комнату. Пробуем снова.</p>
     <p v-if="error" :class="s.error" role="alert">{{ error }}</p>
   </section>
 </template>

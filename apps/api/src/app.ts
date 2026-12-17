@@ -1,5 +1,5 @@
 import cors from "@fastify/cors";
-import Fastify from "fastify";
+import Fastify, { errorCodes } from "fastify";
 import { ZodError } from "zod";
 import { config } from "./config";
 import { HttpError } from "./lib/http-error";
@@ -20,11 +20,14 @@ export async function buildApp() {
   app.get("/health", async () => ({ ok: true }));
 
   app.setErrorHandler((error, _request, reply) => {
-    if (error instanceof ZodError) {
+    if (error instanceof ZodError || error instanceof errorCodes.FST_ERR_CTP_INVALID_JSON_BODY ||
+        error instanceof errorCodes.FST_ERR_CTP_EMPTY_JSON_BODY) {
       return reply.status(HttpStatus.BAD_REQUEST).send({
         error: "validation_error",
         message: "Invalid request",
-        details: error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
+        details: error instanceof ZodError
+          ? error.issues.map((issue) => ({ path: issue.path, message: issue.message }))
+          : [{ path: [], message: "Invalid JSON body" }],
       });
     }
 

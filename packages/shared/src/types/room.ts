@@ -134,6 +134,7 @@ export const errorCodeSchema = z.enum([
   "room_full",
   "unauthorized_player",
   "immutable_given",
+  "unchanged_cell",
   "stale_cell",
   "stale_board",
   "game_complete",

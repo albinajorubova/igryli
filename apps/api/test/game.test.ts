@@ -24,6 +24,19 @@ function persistedGame() {
   };
 }
 
+test("malformed and empty JSON return a safe validation error", async (t) => {
+  const app = await buildApp();
+  t.after(() => app.close());
+  for (const payload of ['{"token":"private",', ""]) {
+    const response = await app.inject({
+      method: "POST", url: "/api/rooms", headers: { "content-type": "application/json" }, payload,
+    });
+    assert.equal(response.statusCode, HttpStatus.BAD_REQUEST);
+    assert.equal(response.json().error, "validation_error");
+    assert.doesNotMatch(response.body, /private/);
+  }
+});
+
 test("routes reject malformed boards before persistence", async (t) => {
   const app = await buildApp();
   t.after(() => app.close());

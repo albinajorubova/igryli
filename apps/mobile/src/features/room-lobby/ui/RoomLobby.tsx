@@ -19,6 +19,7 @@ export function RoomLobby({ initial, client, credential, invite, onStarted }: {
   const draftRevision = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const version = useRef(0);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -28,6 +29,7 @@ export function RoomLobby({ initial, client, credential, invite, onStarted }: {
 
   function apply(next: Lobby) {
     if (!mounted.current || started.current) return;
+    setRefreshFailed(false);
     setLobby(next);
     if (next.gameId) {
       started.current = true;
@@ -47,7 +49,7 @@ export function RoomLobby({ initial, client, credential, invite, onStarted }: {
         const next = await client.lobby(initial.id, credential);
         if (request === version.current) apply(next);
       } catch {
-        if (mounted.current && request === version.current) setError("Не удалось обновить комнату. Пробуем снова.");
+        if (mounted.current && request === version.current) setRefreshFailed(true);
       } finally { refreshing = false; }
     }, 2500);
     return () => { mounted.current = false; version.current++; clearInterval(timer); };
@@ -95,6 +97,7 @@ export function RoomLobby({ initial, client, credential, invite, onStarted }: {
         onPress={() => void act({ type: "ready", revision: lobby.settingsRevision, ready: !ready })} />
       {lobby.selfSeat === 1 && <Option label="Начать" disabled={busy || lobby.readySeats.length !== 2}
         onPress={() => void act({ type: "start", revision: lobby.settingsRevision })} />}
+      {refreshFailed && <Text accessibilityRole="alert" style={styles.error}>Не удалось обновить комнату. Пробуем снова.</Text>}
       {error !== "" && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       <Modal visible={draft !== null} transparent onRequestClose={() => { if (!busy) setDraft(null); }}>
         <SafeAreaView style={styles.backdrop}>

@@ -10,6 +10,7 @@ export function prepareMove(game: GameRecord, command: CellMoveCommand, now: num
   if (game.settings?.playMode === "lives" && game.remainingLives === 0) return { kind: "no_lives" as const };
   if (game.puzzle[command.row][command.col] !== EMPTY) return { kind: "given" as const };
   if (game.board[command.row][command.col] !== command.expectedValue) return { kind: "stale" as const };
+  if (command.value === command.expectedValue) return { kind: "unchanged" as const };
 
   const board = cloneBoard(game.board);
   board[command.row][command.col] = command.value;

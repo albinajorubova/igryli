@@ -162,6 +162,7 @@ export const gameService = {
       case "expired": throw gameError(HttpStatus.CONFLICT, "game_complete", "Room timer expired");
       case "no_lives": throw gameError(HttpStatus.CONFLICT, "game_complete", "Room has no lives left");
       case "given": throw gameError(HttpStatus.UNPROCESSABLE_ENTITY, "immutable_given", "Given cells cannot be changed");
+      case "unchanged": throw gameError(HttpStatus.UNPROCESSABLE_ENTITY, "unchanged_cell", "Cell already has this value");
       case "stale": {
         const latest = await gameRepository.findById(id);
         if (!latest) throw notFound("Game");

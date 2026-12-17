@@ -26,6 +26,9 @@ test("room move rules preserve the stored board and count an incorrect life", ()
   assert.equal(game.board[0][0], 0);
   assert.equal(result.board[0][0], 1);
   assert.equal(result.remainingLives, 2);
+  const repeat = { ...command, expectedValue: command.value };
+  assert.equal(prepareMove({ ...game, board: result.board }, repeat, createdAt.getTime()).kind, "unchanged");
+  assert.equal(prepareMove(game, { ...command, value: 0 }, createdAt.getTime()).kind, "unchanged");
   assert.equal(result.isComplete, false);
 });
 

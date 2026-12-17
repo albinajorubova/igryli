@@ -307,6 +307,13 @@ test("duo settings persist and shared lives survive reload and move retries", { 
     const move = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
     assert.equal(move.statusCode, HttpStatus.OK);
     assert.equal(cellMoveAckSchema.parse(move.json()).remainingLives, 2 - index);
+    assert.equal(move.json().revision, index + 1);
+    if (index === 0) {
+      const unchanged = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers,
+        payload: { ...command, expectedValue: command.value, mutationId: randomUUID() } });
+      assert.equal(unchanged.statusCode, HttpStatus.UNPROCESSABLE_ENTITY);
+      assert.equal(unchanged.json().error, "unchanged_cell");
+    }
     const retry = await app.inject({ method: "PATCH", url: `/api/games/${id}/cells`, headers, payload: command });
     assert.deepEqual(retry.json(), move.json());
   }
