@@ -36,6 +36,7 @@ export type { FeedbackMode, PlayMode } from "./play-settings";
 export const useGameStore = defineStore("game", () => {
   const solo = ref<GameDto | null>(null);
   const room = ref<RoomSnapshot | null>(null);
+  const roomMoves = computed(() => room.value?.moves ?? []);
   const lobby = ref<RoomLobby | null>(null);
   const game = computed<GameDto | null>(() => room.value ?? solo.value);
   const selected = ref<Position | null>(null);
@@ -72,7 +73,6 @@ export const useGameStore = defineStore("game", () => {
 
   function setRoom(snapshot: RoomSnapshot): void {
     if (room.value && room.value.id !== snapshot.id) {
-      roomMoves.value = [];
       selected.value = null;
       checkingBoard.value = false;
       setMessage("");
@@ -104,7 +104,7 @@ export const useGameStore = defineStore("game", () => {
     messageTone.value = tone;
   }
 
-  const { roomConnection, connectedSeats, roomPending, roomMoves, start: startRoomLive, stop: stopRoomLive, setValue: setRoomValue } = useRoomSession({
+  const { roomConnection, connectedSeats, roomPending, start: startRoomLive, stop: stopRoomLive, setValue: setRoomValue } = useRoomSession({
     room, setRoom, setMessage, currentEpoch: () => gameEpoch,
   });
 

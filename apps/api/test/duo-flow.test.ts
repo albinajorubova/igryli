@@ -32,7 +32,9 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
   assert.equal(noCredential.statusCode, HttpStatus.UNAUTHORIZED);
   assert.equal(noCredential.json().error, "unauthorized_player");
   const creatorRead = await app.inject({ method: "GET", url, headers: { authorization: `Bearer ${creator.playerCredential}` } });
-  assert.equal(roomSnapshotSchema.parse(creatorRead.json()).selfSeat, 1);
+  const creatorSnapshot = roomSnapshotSchema.parse(creatorRead.json());
+  assert.equal(creatorSnapshot.selfSeat, 1);
+  assert.deepEqual(creatorSnapshot.moves, []);
   assert.equal(Object.hasOwn(creatorRead.json(), "playerCredential"), false);
   assert.equal(Object.hasOwn(creatorRead.json(), "inviteToken"), false);
 
@@ -101,6 +103,11 @@ test("room creation, atomic join, protected reads and solo compatibility", { ski
     headers: { authorization: `Bearer ${creator.playerCredential}` },
   });
   assert.deepEqual(retry.json(), move.json());
+  const protectedHistory = await app.inject({ url, headers: { authorization: `Bearer ${friend.playerCredential}` } });
+  assert.deepEqual(roomSnapshotSchema.parse(protectedHistory.json()).moves, [
+    { ...first, gameId: creator.snapshot.id, revision: 1, actorSeat: 1, value: 1 },
+  ]);
+  assert.equal((await app.inject({ url })).statusCode, HttpStatus.UNAUTHORIZED);
   const stale = await app.inject({
     method: "PATCH", url: `${url}/cells`, payload: { ...first, value: 2, expectedValue: 0, mutationId: randomUUID() },
     headers: { authorization: `Bearer ${friend.playerCredential}` },

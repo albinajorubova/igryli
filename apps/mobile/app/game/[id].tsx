@@ -5,7 +5,7 @@ import { BlurTargetView } from "expo-blur";
 import { ActivityIndicator, AppState, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DIGITS, MAX_LIVES, applyCommittedCell, gameSettingsSchema, isGivenCell, timeLimitSeconds,
-  type Board, type CellMoveAck, type CellValue, type CheckGameResult, type GameSnapshot, type GameView, type PlayerSeat, type RoomLobby as Lobby,
+  type Board, type CellValue, type CheckGameResult, type GameSnapshot, type GameView, type PlayerSeat, type RoomLobby as Lobby,
   type Position, type RoomSnapshot, type SoloSnapshot, type SocketEvent } from "@sudoku/shared";
 import { useGameServices, type GameServices } from "../../src/entities/game/api";
 import { RoomSocket, type RoomSocketState } from "../../src/entities/game/api/room-socket";
@@ -75,7 +75,6 @@ function Game({ gameClient, storage, origin }: GameServices) {
   const [connection, setConnection] = useState<RoomSocketState>("disconnected");
   const [connectedSeats, setConnectedSeats] = useState<PlayerSeat[]>([]);
   const [latestMove, setLatestMove] = useState<Position | null>(null);
-  const [roomMoves, setRoomMoves] = useState<CellMoveAck[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
   const chatBackground = useRef<ComponentRef<typeof View>>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
@@ -95,8 +94,6 @@ function Game({ gameClient, storage, origin }: GameServices) {
     if (previous?.mode === "duo" && game.mode === "duo" && previous.id !== game.id) {
       setSelected(null);
       setLatestMove(null);
-      setRoomMoves([]);
-      setChatOpen(false);
       setMessage("");
     }
     if (game.mode === "duo" && (previous?.id !== game.id || previous.revision !== game.revision)) setMarks(null);
@@ -147,7 +144,6 @@ function Game({ gameClient, storage, origin }: GameServices) {
         if (applied.kind === "gap") void resyncRoom(event.revision);
         if (applied.kind === "applied") {
           setGame(applied.room);
-          setRoomMoves((moves) => [event, ...moves].slice(0, 100));
           if (event.actorSeat !== current.selfSeat) {
             setLatestMove({ row: event.row, col: event.col });
           }
@@ -181,7 +177,6 @@ function Game({ gameClient, storage, origin }: GameServices) {
     setSelected(null);
     setMarks(null);
     setLatestMove(null);
-    setRoomMoves([]);
     setChatOpen(false);
     setNeedsReload(false);
     setMessage("");
@@ -385,10 +380,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       const latest = gameRef.current;
       if (latest?.mode === "duo") {
         const applied = applyCommittedCell(latest, ack);
-        if (applied.kind === "applied") {
-          setGame(applied.room);
-          setRoomMoves((moves) => [ack, ...moves].slice(0, 100));
-        }
+        if (applied.kind === "applied") setGame(applied.room);
         else if (applied.kind === "gap") await resyncRoom(ack.revision);
       }
       if (version !== requestVersion.current || gameRef.current?.id !== current.id) return;
@@ -557,7 +549,7 @@ function Game({ gameClient, storage, origin }: GameServices) {
       <ProfileSavedToast saves={profileSaves} />
       </SafeAreaView>
       </BlurTargetView>
-      {room && chatOpen && <RoomChat blurTarget={chatBackground} moves={roomMoves} selfSeat={room.selfSeat} onClose={closeChat} />}
+      {room && chatOpen && <RoomChat blurTarget={chatBackground} moves={room.moves ?? []} gameId={room.id} selfSeat={room.selfSeat} onClose={closeChat} />}
     </View>
   );
 }

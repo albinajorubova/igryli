@@ -44,13 +44,14 @@ test("a refresh timeout closes a heartbeating socket and recovery waits for a ne
   t.after(() => Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: original }));
   let tickets = 0;
   let refreshes = 0;
+  const moves = [{ gameId: room.id, revision: 6, actorSeat: 2, row: 0, col: 0, value: 5 }] as const;
   const client = createGameClient("https://api.example.test", async (url, init) => {
     if (String(url).endsWith("/socket-ticket")) {
       tickets += 1;
       return Response.json({ ticket: String(tickets).repeat(43), expiresAt: createdAt });
     }
     refreshes += 1;
-    if (refreshes !== 1) return Response.json({ ...room, revision: 6 });
+    if (refreshes !== 1) return Response.json({ ...room, revision: 6, moves });
     const signal = init?.signal;
     assert.ok(signal);
     return new Promise<Response>((_resolve, reject) => {
@@ -91,6 +92,7 @@ test("a refresh timeout closes a heartbeating socket and recovery waits for a ne
   await socket.resync(room.id, credential, 6, refreshed);
   assert.equal(refreshed.mock.callCount(), 1);
   assert.equal(refreshed.mock.calls[0].arguments[0].revision, 6);
+  assert.deepEqual(refreshed.mock.calls[0].arguments[0].moves, moves);
   assert.equal(socket.state, "ready");
   assert.equal(replacement.closed, false);
 });

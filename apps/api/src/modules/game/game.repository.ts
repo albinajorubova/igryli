@@ -1,8 +1,8 @@
-import { playerSeatSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type GameSettings, type PlayerSeat } from "@sudoku/shared";
+import { playerSeatSchema, ROOM_MOVE_LIMIT, roomMoveSchema, type Board, type CellMoveAck, type CellMoveCommand, type Difficulty, type GameSettings, type PlayerSeat } from "@sudoku/shared";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { gameError } from "../../lib/http-error";
-import { parseGameRecord } from "./game.record";
+import { parseGameRecord, type GameRecord } from "./game.record";
 import { prepareMove } from "./move-rules";
 import { HttpStatus } from "../../lib/http-status";
 
@@ -84,6 +84,19 @@ export const gameRepository = {
 
   async findPlayers(scopeId: string) {
     return prisma.gamePlayer.findMany({ where: { OR: [{ gameId: scopeId }, { roomId: scopeId }] }, orderBy: { seat: "asc" } });
+  },
+
+  async findRoomMoves(game: GameRecord) {
+    const moves = await prisma.gameMove.findMany({
+      where: { OR: [
+        { gameId: game.id, revision: { lte: game.revision } },
+        ...(game.roomId ? [{ gameId: { not: game.id }, game: { roomId: game.roomId } }] : []),
+      ] },
+      orderBy: [{ createdAt: "desc" }, { gameId: "desc" }, { revision: "desc" }],
+      take: ROOM_MOVE_LIMIT,
+      select: { gameId: true, revision: true, actorSeat: true, row: true, col: true, value: true },
+    });
+    return moves.map((move) => roomMoveSchema.parse(move));
   },
 
   async findCompletionTime(gameId: string, revision: number) {

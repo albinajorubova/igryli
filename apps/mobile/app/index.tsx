@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { router } from "expo-router";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { gameSettingsSchema, type GameSettings } from "@sudoku/shared";
 import { startSolo } from "../src/features/start-game/model/start-solo";
@@ -26,12 +26,24 @@ function Home({ services }: { services: GameServices }) {
   const [message, setMessage] = useState("");
   const [choosingSolo, setChoosingSolo] = useState(false);
   const [soloDraft, setSoloDraft] = useState(() => gameSettingsSchema.parse({}));
-  const [gameId, setGameId] = useState("");
+  const [joining, setJoining] = useState(false);
   const [inviteLink, setInviteLink] = useState("");
+  const inviteInput = useRef<ComponentRef<typeof TextInput>>(null);
   const [profileSaves, setProfileSaves] = useState(0);
   const storageVersion = useRef(0);
   const resumeId = lastGame?.status === "ready" ? lastGame.value : null;
   const copiedInvite = parseInviteLink(inviteLink);
+
+  function closeJoin() {
+    setJoining(false);
+    setInviteLink("");
+  }
+
+  function joinGame() {
+    if (!copiedInvite) return;
+    closeJoin();
+    router.push({ pathname: "/game/[id]", params: copiedInvite });
+  }
 
   async function refreshLastGame() {
     const version = ++storageVersion.current;
@@ -92,6 +104,9 @@ function Home({ services }: { services: GameServices }) {
                 }} style={styles.primary}>
                   <Text style={styles.primaryText}>{value === "solo" ? "Новая игра  ↗" : "Комнаты  ↗"}</Text>
                 </Pressable>
+                {value === "duo" && <Pressable accessibilityRole="button" onPress={() => setJoining(true)} style={styles.secondary}>
+                  <Text style={styles.secondaryText}>Присоединиться к игре</Text>
+                </Pressable>}
               </View>
             ))}
           </View>
@@ -107,23 +122,32 @@ function Home({ services }: { services: GameServices }) {
           {lastGame?.status === "error" && <Pressable accessibilityRole="button" onPress={() => void refreshLastGame()} style={styles.secondary}>
             <Text style={styles.secondaryText}>Не удалось прочитать игру · Повторить</Text>
           </Pressable>}
-          <TextInput accessibilityLabel="ID игры" autoCapitalize="none" autoCorrect={false} onChangeText={setGameId}
-            placeholder="ID игры для восстановления" placeholderTextColor={colors.muted} style={styles.input} value={gameId} />
-          <Pressable accessibilityRole="button" disabled={!gameId.trim()}
-            onPress={() => router.push({ pathname: "/game/[id]", params: { id: gameId.trim() } })}
-            style={[styles.secondary, !gameId.trim() && styles.disabled]}><Text style={styles.secondaryText}>Открыть по ID</Text></Pressable>
-          <TextInput accessibilityLabel="Ссылка-приглашение" autoCapitalize="none" autoCorrect={false}
-            onChangeText={setInviteLink} placeholder="Вставьте ссылку-приглашение"
-            placeholderTextColor={colors.muted} style={styles.input} value={inviteLink} />
-          {inviteLink.trim() !== "" && !copiedInvite && <Text style={styles.error}>Проверьте ссылку-приглашение.</Text>}
-          <Pressable accessibilityRole="button" disabled={!copiedInvite}
-            onPress={() => copiedInvite && router.push({ pathname: "/game/[id]", params: copiedInvite })}
-            style={[styles.secondary, !copiedInvite && styles.disabled]}>
-            <Text style={styles.secondaryText}>Присоединиться по ссылке</Text>
-          </Pressable>
         </View>
         {!choosingSolo && !!message && <Text accessibilityRole="alert" style={styles.error}>{message}</Text>}
       </ScrollView>
+      <Modal visible={joining} transparent onRequestClose={closeJoin} onShow={() => inviteInput.current?.focus()}>
+        <SafeAreaView style={styles.backdrop}>
+          <KeyboardAvoidingView style={styles.dialogCenter} behavior="height">
+            <ScrollView style={styles.dialog} contentContainerStyle={styles.card} keyboardShouldPersistTaps="handled">
+              <Text accessibilityRole="header" style={styles.cardTitle}>Присоединиться к игре</Text>
+              <TextInput ref={inviteInput} accessibilityLabel="Ссылка-приглашение" inputMode="url"
+                autoCapitalize="none" autoCorrect={false} autoComplete="off" returnKeyType="go" onSubmitEditing={joinGame}
+                onChangeText={setInviteLink} placeholder="Вставьте ссылку-приглашение"
+                placeholderTextColor={colors.muted} style={styles.input} value={inviteLink} />
+              {inviteLink.trim() !== "" && !copiedInvite && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+                Проверьте ссылку-приглашение.
+              </Text>}
+              <Pressable accessibilityRole="button" accessibilityState={{ disabled: !copiedInvite }} disabled={!copiedInvite}
+                onPress={joinGame} style={[styles.primary, !copiedInvite && styles.disabled]}>
+                <Text style={styles.primaryText}>Присоединиться</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={closeJoin} style={styles.secondary}>
+                <Text style={styles.secondaryText}>Отмена</Text>
+              </Pressable>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
       <ProfileSavedToast saves={profileSaves} />
     </SafeAreaView>
   );
@@ -146,6 +170,9 @@ const styles = StyleSheet.create({
   secondary: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.accent, alignItems: "center", justifyContent: "center", paddingHorizontal: 14, paddingVertical: 8 },
   secondaryText: { color: colors.accent, fontSize: 15, fontWeight: "600", textAlign: "center" },
   resume: { gap: 10, paddingTop: 4 },
+  backdrop: { flex: 1, backgroundColor: "rgba(25, 22, 20, 0.55)" },
+  dialogCenter: { flex: 1, justifyContent: "center", alignItems: "center", padding: 16 },
+  dialog: { width: "100%", maxWidth: 520, flexGrow: 0 },
   input: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, paddingHorizontal: 14, fontSize: 15, color: colors.ink },
   disabled: { opacity: 0.45 },
   error: { color: colors.danger, fontSize: 15 },

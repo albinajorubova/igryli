@@ -46,12 +46,24 @@ export const soloSnapshotSchema = gameDtoSchema.extend({
 }).strict();
 export type SoloSnapshot = z.infer<typeof soloSnapshotSchema>;
 
+export const ROOM_MOVE_LIMIT = 100;
+export const roomMoveSchema = z.object({
+  gameId: z.string().min(1),
+  revision: gameRevisionSchema.positive(),
+  actorSeat: playerSeatSchema,
+  row: positionSchema.shape.row,
+  col: positionSchema.shape.col,
+  value: cellValueSchema,
+}).strict();
+export type RoomMove = z.infer<typeof roomMoveSchema>;
+
 export const roomSnapshotSchema = gameDtoSchema.extend({
   mode: z.literal("duo"),
   roomId: z.string().min(1).optional(),
   settings: gameSettingsSchema,
   remainingLives: z.number().int().min(0).max(MAX_LIVES),
   selfSeat: playerSeatSchema,
+  moves: z.array(roomMoveSchema).max(ROOM_MOVE_LIMIT).optional(),
   players: z.array(roomPlayerSchema).min(1).max(2).refine((players) =>
     players.some((player) => player.seat === 1) && new Set(players.map((player) => player.seat)).size === players.length,
   ),

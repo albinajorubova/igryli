@@ -80,7 +80,7 @@ async function copyInvite(): Promise<void> {
             <p v-if="replayError" :class="s.error" role="alert">{{ replayError }}</p>
           </template>
         </div>
-        <RoomChat v-if="showRoomChat" :key="store.game.id" />
+        <RoomChat v-if="showRoomChat" :key="store.room?.roomId ?? store.game.id" />
       </div>
     </template>
   </section>

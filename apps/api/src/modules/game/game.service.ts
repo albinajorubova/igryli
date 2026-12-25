@@ -30,11 +30,12 @@ function authorizedSeat(game: GameRecord, credential?: string) {
 
 async function snapshot(game: GameRecord, seat: PlayerSeat) {
   // Joining can update the room after the final move.
-  const [players, completedAt] = await Promise.all([
+  const [players, completedAt, moves] = await Promise.all([
     gameRepository.findPlayers(game.roomId ?? game.id),
     game.isComplete ? game.completedAt ?? gameRepository.findCompletionTime(game.id, game.revision) : undefined,
+    gameRepository.findRoomMoves(game),
   ]);
-  return toRoomSnapshot(game, players, seat, completedAt);
+  return { ...toRoomSnapshot(game, players, seat, completedAt), moves };
 }
 
 async function invitedRoom(id: string, inviteHash: string) {

@@ -18,7 +18,6 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
   const roomConnection = ref<RoomConnectionState>("disconnected");
   const connectedSeats = ref<PlayerSeat[]>([]);
   const roomPending = ref(false);
-  const roomMoves = ref<CellMoveAck[]>([]);
   let live: RoomLive | null = null;
   let resyncing = false;
   let targetRoomRevision = 0;
@@ -29,7 +28,6 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     connectedSeats.value = [];
     roomConnection.value = "disconnected";
     roomPending.value = false;
-    roomMoves.value = [];
     resyncing = false;
     targetRoomRevision = 0;
   }
@@ -83,10 +81,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     } else if (event.type === "cell.changed") {
       const applied = applyCommittedCell(room.value, event);
       if (applied.kind === "gap") void resync(event.revision);
-      else if (applied.kind === "applied") {
-        setRoom(applied.room);
-        roomMoves.value = [event, ...roomMoves.value].slice(0, 100);
-      }
+      else if (applied.kind === "applied") setRoom(applied.room);
     } else if (event.type === "game.completed") {
       if (event.revision === room.value.revision) setRoom({ ...room.value, isComplete: true, updatedAt: event.completedAt });
       else if (event.revision > room.value.revision) void resync(event.revision);
@@ -137,10 +132,7 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
       }
       if (epoch !== currentEpoch() || room.value?.id !== currentRoom.id) return;
       const applied = applyCommittedCell(room.value, ack);
-      if (applied.kind === "applied") {
-        setRoom(applied.room);
-        roomMoves.value = [ack, ...roomMoves.value].slice(0, 100);
-      }
+      if (applied.kind === "applied") setRoom(applied.room);
       else if (applied.kind === "gap") await resync(ack.revision);
       setMessage(ack.isComplete ? "Сетка решена." : room.value?.remainingLives === 0 ? "Жизни закончились." : "Ход сохранён.", ack.isComplete ? "success" : room.value?.remainingLives === 0 ? "error" : "info");
     } catch (error) {
@@ -158,5 +150,5 @@ export function useRoomSession({ room, setRoom, setMessage, currentEpoch }: Room
     }
   }
 
-  return { roomConnection, connectedSeats, roomPending, roomMoves, start, stop, setValue };
+  return { roomConnection, connectedSeats, roomPending, start, stop, setValue };
 }

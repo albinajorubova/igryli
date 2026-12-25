@@ -56,10 +56,12 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     return reply.header("Cache-Control", "no-store").code(HttpStatus.CREATED).send(replay);
   });
 
-  app.get("/games/:id", async (request) => {
+  app.get("/games/:id", async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const { history } = gameViewRequestSchema.parse(request.query);
-    return gameService.getById(id, bearer(request.headers.authorization), history === "1");
+    const view = await gameService.getById(id, bearer(request.headers.authorization), history === "1");
+    if (view.mode === "duo") reply.header("Cache-Control", "no-store");
+    return view;
   });
 
   app.post("/games/:id/join", async (request, reply) => {

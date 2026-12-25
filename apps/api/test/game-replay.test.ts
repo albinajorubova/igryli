@@ -104,6 +104,16 @@ test("solved games retain their board and finish time when replayed", {
     payload: { row: 0, col: 0, value: 5, expectedValue: 0, mutationId: randomUUID() },
   });
   assert.equal(nextMove.statusCode, HttpStatus.OK);
+  const validRead = (token: string) => app.inject({ url: `/api/games/${wrapper.id}`, headers: { authorization: `Bearer ${token}` } });
+  const firstMove = { gameId: room.id, revision: 1, actorSeat: 1, row: 0, col: 0, value: 5 };
+  assert.deepEqual(replayedRoom.moves, [firstMove]);
+  const guestRead = await validRead(friendKey);
+  assert.equal(guestRead.headers["cache-control"], "no-store");
+  assert.deepEqual(roomSnapshotSchema.parse(guestRead.json()).moves, [
+    { ...firstMove, gameId: replayedRoom.id, actorSeat: 2 },
+    firstMove,
+  ]);
+  assert.deepEqual(roomSnapshotSchema.parse((await validRead(key)).json()).moves, guestRead.json().moves);
   const finishedRoom = await prisma.game.findUniqueOrThrow({ where: { id: room.id } });
   assert.equal(finishedRoom.completedAt?.toISOString(), move.json().completedAt);
   assert.equal(finishedRoom.remainingLives, 1);

@@ -3,17 +3,18 @@ import { useFocusEffect } from "expo-router";
 import { BlurView } from "expo-blur";
 import { BackHandler, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { CellMoveAck, PlayerSeat } from "@sudoku/shared";
+import type { PlayerSeat, RoomMove } from "@sudoku/shared";
 import { colors } from "../../../shared/ui/theme";
 
 type Props = {
   blurTarget: RefObject<ComponentRef<typeof View> | null>;
-  moves: CellMoveAck[];
+  moves: RoomMove[];
+  gameId: string;
   selfSeat: PlayerSeat;
   onClose: () => void;
 };
 
-export function RoomChat({ blurTarget, moves, selfSeat, onClose }: Props) {
+export function RoomChat({ blurTarget, moves, gameId, selfSeat, onClose }: Props) {
   useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       onClose();
@@ -34,12 +35,13 @@ export function RoomChat({ blurTarget, moves, selfSeat, onClose }: Props) {
             <Text style={styles.closeText}>Закрыть</Text>
           </Pressable>
         </View>
-        <FlatList style={styles.list} data={moves} keyExtractor={(move) => String(move.revision)}
+        <FlatList style={styles.list} data={moves} keyExtractor={(move) => `${move.gameId}:${move.revision}`}
           contentContainerStyle={styles.feed} maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 24 }}
-          ListEmptyComponent={<Text style={styles.meta}>Здесь появятся ходы этой партии.</Text>}
+          ListEmptyComponent={<Text style={styles.meta}>Здесь появятся ходы этой комнаты.</Text>}
           renderItem={({ item }) => <View style={styles.move}>
             <Text style={styles.moveTitle}>{item.actorSeat === selfSeat ? "Вы" : "Друг"} · {item.value ? `Цифра ${item.value}` : "Клетка очищена"}</Text>
             <Text style={styles.meta}>Строка {item.row + 1}, столбец {item.col + 1}</Text>
+            {item.gameId !== gameId && <Text style={styles.meta}>Другая партия комнаты</Text>}
           </View>} />
       </SafeAreaView>
     </View>
